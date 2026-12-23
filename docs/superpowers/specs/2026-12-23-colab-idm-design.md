@@ -1,7 +1,7 @@
 # ColabIDM Design Document
 
 **Date:** 2026-12-23  
-**Workspace:** `C:\Users\USER\Downloads\money`  
+**Workspace:** `<repo-root>`  
 **Scope:** Project (3 coordinated components: Local IDM App, Chrome/Edge Browser Extension, Google Colab GPU Worker)
 
 ---
@@ -83,7 +83,7 @@ Compressing a video locally saves disk space but still consumes 100% of the user
 
 ### 5.1 Repository Layout *(Our call)*
 ```text
-C:\Users\USER\Downloads\money\
+colab-idm/
 ├── start-colab-idm.bat          # One-click Windows launcher (starts local server + opens app window)
 ├── local-app/                   # Node.js v24 local server, segmented downloader, and web UI
 │   ├── package.json

@@ -1,6 +1,9 @@
 node_modules/
 local-app/data/
+.env
+.env.*
 *.part
+*.unpacking
 *.colabidm.json
 __pycache__/
 .pytest_cache/
