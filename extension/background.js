@@ -165,6 +165,31 @@ function notify(title, message) {
   });
 }
 
+async function openOrFocusDownloadPopup(jobId = '') {
+  try {
+    const popupWins = await chrome.windows.getAll({ populate: true, windowTypes: ['popup'] });
+    const existing = popupWins.find((w) =>
+      (w.tabs || []).some((t) => typeof t.url === 'string' && t.url.startsWith(LOCAL_APP_URL)),
+    );
+    if (existing?.id !== undefined) {
+      await chrome.windows.update(existing.id, { focused: true, state: 'normal' });
+      return;
+    }
+    const targetUrl = jobId
+      ? `${LOCAL_APP_URL}/?view=popup&job=${encodeURIComponent(jobId)}`
+      : `${LOCAL_APP_URL}/?view=popup`;
+    await chrome.windows.create({
+      url: targetUrl,
+      type: 'popup',
+      width: 560,
+      height: 420,
+      focused: true,
+    });
+  } catch {
+    // Ignore window creation errors if browser restricts popups
+  }
+}
+
 async function sendCaptureToLocalApp({ url, filename, mode = 'colab', presetId, headers = {}, contentType = '', cookieUrl }) {
   const cookies = await getCookiesForUrls([url, cookieUrl]);
   const res = await fetch(`${LOCAL_APP_URL}/api/capture`, {
@@ -212,6 +237,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       cookieUrl: tab?.url || targetUrl,
     });
     notify('ColabIDM — Queued', `Compressing & downloading "${job.filename}"`);
+    await openOrFocusDownloadPopup(job.id);
   } catch (err) {
     notify(
       'ColabIDM — Could Not Queue',
@@ -255,6 +281,7 @@ if (chrome.downloads?.onCreated) {
           ? `Compressing & downloading "${job.filename}" via Colab`
           : `Accelerating "${job.filename}" (Direct multi-stream)`,
       );
+      await openOrFocusDownloadPopup(job.id);
     } catch {
       // Fail open: keep Chrome's normal download running if capture failed
     }
@@ -274,6 +301,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       cookieUrl: tab.url,
     });
     notify('ColabIDM — Queued (Alt+Shift+D)', `Compressing & downloading "${job.filename}"`);
+    await openOrFocusDownloadPopup(job.id);
   } catch (err) {
     notify(
       'ColabIDM — Could Not Queue',
@@ -292,6 +320,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     sendCaptureToLocalApp(msg.payload)
       .then((job) => {
         notify('ColabIDM — Started', `Queued "${job.filename}"`);
+        openOrFocusDownloadPopup(job.id);
         sendResponse({ ok: true, job });
       })
       .catch((err) => {

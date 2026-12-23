@@ -577,3 +577,46 @@ dialog.modal::backdrop {
   border-radius: 8px;
   padding: 8px 10px;
 }
+
+/* Compact IDM-style floating popup window (?view=popup) */
+body.popup-mode .topbar {
+  padding: 10px 14px;
+  gap: 8px;
+}
+
+body.popup-mode .brand-icon {
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
+}
+
+body.popup-mode .brand h1 {
+  font-size: 15px;
+}
+
+body.popup-mode .subtitle {
+  display: none;
+}
+
+body.popup-mode .topbar-actions {
+  gap: 6px;
+}
+
+body.popup-mode .pill {
+  padding: 4px 9px;
+  font-size: 11.5px;
+}
+
+body.popup-mode .btn {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+body.popup-mode .main-area {
+  padding: 12px 14px 18px;
+}
+
+body.popup-mode .job-card {
+  padding: 11px 13px;
+  gap: 8px;
+}

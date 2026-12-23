@@ -60,6 +60,11 @@ test('local server serves dashboard HTML, CSS, and JS assets with expected UI ho
         const css = await res.text();
         assert.match(css, /\.badge-unpacking/);
         assert.match(css, /\.stage-unpacking/);
+        assert.match(css, /body\.popup-mode/);
+      }
+      if (asset === '/app.js') {
+        const js = await res.text();
+        assert.match(js, /view.*popup/);
       }
     }
   } finally {

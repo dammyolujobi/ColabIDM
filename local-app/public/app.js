@@ -7,13 +7,22 @@ const MANIFEST_EXTS = ['.m3u8', '.mpd'];
 const WEBPAGE_EXTS = ['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.xhtml'];
 const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'vimeo.com', 'twitch.tv', 'tiktok.com', 'dailymotion.com', 'instagram.com', 'facebook.com', 'fb.watch', 'bilibili.com', 'rumble.com', 'kick.com', 'v.redd.it'];
 
+const isPopupMode = new URLSearchParams(window.location.search).get('view') === 'popup';
+
 const state = {
   status: null,
   jobs: new Map(),
-  filter: 'all',
+  filter: isPopupMode ? 'active' : 'all',
   expandedSegments: new Set(),
   userTouchedPreset: false,
 };
+
+if (isPopupMode) {
+  document.body.classList.add('popup-mode');
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.filter === 'active');
+  });
+}
 
 const el = {
   colabStatusPill: document.getElementById('colabStatusPill'),
