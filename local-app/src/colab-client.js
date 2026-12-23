@@ -1,0 +1,123 @@
+export class ColabError extends Error {
+  constructor(message, { statusCode = 502, code = 'COLAB_ERROR' } = {}) {
+    super(message);
+    this.name = 'ColabError';
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
+
+export class ColabClient {
+  constructor({ timeoutMs = 15000 } = {}) {
+    this.baseUrl = '';
+    this.token = '';
+    this.timeoutMs = timeoutMs;
+  }
+
+  configure(baseUrl, token) {
+    this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
+    this.token = String(token || '').trim();
+  }
+
+  clear() {
+    this.baseUrl = '';
+    this.token = '';
+  }
+
+  isConfigured() {
+    return Boolean(this.baseUrl && this.token);
+  }
+
+  getAuthHeaders() {
+    return { Authorization: `Bearer ${this.token}` };
+  }
+
+  getDownloadUrl(jobId) {
+    return `${this.baseUrl}/api/jobs/${encodeURIComponent(jobId)}/download`;
+  }
+
+  async _request(method, pathname, body = undefined) {
+    if (!this.isConfigured()) {
+      throw new ColabError('Colab is not connected. Paste a Connection Code first.', {
+        statusCode: 503,
+        code: 'NOT_CONFIGURED',
+      });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const headers = { ...this.getAuthHeaders() };
+      let payload;
+      if (body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        payload = JSON.stringify(body);
+      }
+
+      const res = await fetch(`${this.baseUrl}${pathname}`, {
+        method,
+        headers,
+        body: payload,
+        signal: controller.signal,
+      });
+
+      const text = await res.text();
+      let data = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = { detail: text };
+        }
+      }
+
+      if (res.status === 401 || res.status === 403) {
+        throw new ColabError(
+          data?.detail || 'Unauthorized: Colab rejected the Connection Code token.',
+          { statusCode: 401, code: 'UNAUTHORIZED' },
+        );
+      }
+
+      if (!res.ok) {
+        throw new ColabError(
+          data?.detail || `Colab returned HTTP ${res.status}`,
+          { statusCode: res.status >= 500 ? 502 : res.status, code: 'HTTP_ERROR' },
+        );
+      }
+
+      return data;
+    } catch (err) {
+      if (err instanceof ColabError) throw err;
+      if (err.name === 'AbortError') {
+        throw new ColabError('Colab request timed out', { statusCode: 504, code: 'TIMEOUT' });
+      }
+      throw new ColabError(`Unable to reach Colab worker: ${err.message}`, {
+        statusCode: 502,
+        code: 'UNREACHABLE',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  checkHealth() {
+    return this._request('GET', '/api/health');
+  }
+
+  createJob(payload) {
+    return this._request('POST', '/api/jobs', payload);
+  }
+
+  getJob(jobId) {
+    return this._request('GET', `/api/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  cancelJob(jobId) {
+    return this._request('POST', `/api/jobs/${encodeURIComponent(jobId)}/cancel`);
+  }
+
+  deleteJob(jobId) {
+    return this._request('DELETE', `/api/jobs/${encodeURIComponent(jobId)}`);
+  }
+}
