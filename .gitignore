@@ -1,0 +1,8 @@
+node_modules/
+local-app/data/
+*.part
+*.colabidm.json
+__pycache__/
+.pytest_cache/
+.superpowers/
+.worktrees/
