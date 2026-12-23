@@ -49,6 +49,8 @@ def build_ytdlp_command(
         "--newline",
         "-f",
         fmt,
+        "-S",
+        f"res:{h},vcodec:h264,ext:mp4",
         "--merge-output-format",
         "mp4",
         "-o",
@@ -72,17 +74,49 @@ def build_ytdlp_command(
     return cmd
 
 
+def compute_capped_maxrate_kbps(
+    max_height: int,
+    codec: str = "h265",
+    duration_sec: float = 0.0,
+    source_bytes: int = 0,
+    audio_bitrate: str = "96k",
+) -> int:
+    if max_height <= 480:
+        ceiling, floor = 500, 150
+    elif max_height <= 720:
+        ceiling, floor = 1000, 240
+    elif max_height <= 1080:
+        ceiling, floor = 1800, 350
+    else:
+        ceiling, floor = 3500, 600
+
+    if str(codec).lower() == "h264":
+        ceiling = int(round(ceiling * 1.25))
+
+    if duration_sec and float(duration_sec) > 0 and source_bytes and int(source_bytes) > 0:
+        audio_kbps = parse_audio_bitrate_kbps(audio_bitrate)
+        total_src_kbps = (int(source_bytes) * 8.0) / (float(duration_sec) * 1000.0)
+        src_video_kbps = max(floor, int(total_src_kbps) - audio_kbps)
+        source_cap = max(floor, int(src_video_kbps * 0.55))
+        return max(floor, min(ceiling, source_cap))
+
+    return ceiling
+
+
 def build_ffmpeg_command(
     input_path: str,
     output_path: str,
     preset: Dict,
     use_nvenc: bool = True,
     duration_sec: float = 0.0,
+    source_height: int = 0,
+    source_width: int = 0,
+    source_bytes: int = 0,
 ) -> List[str]:
     max_height = max(144, int(preset.get("max_height") or 1080))
     codec = str(preset.get("codec") or "h265").lower()
-    quality = max(18, min(38, int(preset.get("quality") or 26)))
-    audio_bitrate = str(preset.get("audio_bitrate") or "128k")
+    quality = max(18, min(38, int(preset.get("quality") or 28)))
+    audio_bitrate = str(preset.get("audio_bitrate") or "96k")
     target_mb = preset.get("target_mb")
 
     cmd = [
@@ -93,13 +127,23 @@ def build_ffmpeg_command(
         "error",
         "-progress",
         "pipe:1",
-        "-i",
-        input_path,
-        "-vf",
-        f"scale=-2:'min(ih,{max_height})'",
-        "-pix_fmt",
-        "yuv420p",
     ]
+
+    if use_nvenc:
+        cmd += ["-hwaccel", "auto"]
+
+    cmd += ["-i", input_path]
+
+    needs_scale = (
+        source_height <= 0
+        or source_height > max_height
+        or (source_height % 2 != 0)
+        or (source_width > 0 and source_width % 2 != 0)
+    )
+    if needs_scale:
+        cmd += ["-vf", f"scale=-2:'min(ih,{max_height})'"]
+
+    cmd += ["-pix_fmt", "yuv420p"]
 
     if codec == "h264":
         vcodec = "h264_nvenc" if use_nvenc else "libx264"
@@ -111,9 +155,9 @@ def build_ffmpeg_command(
         cmd += ["-tag:v", "hvc1"]
 
     if use_nvenc:
-        cmd += ["-preset", "p5"]
+        cmd += ["-preset", "p3"]
     else:
-        cmd += ["-preset", "medium"]
+        cmd += ["-preset", "fast"]
 
     if target_mb is not None and float(target_mb) > 0 and duration_sec and float(duration_sec) > 0:
         v_kbps = compute_target_video_bitrate_kbps(float(target_mb), duration_sec, audio_bitrate)
@@ -121,10 +165,29 @@ def build_ffmpeg_command(
         bufsize = int(round(v_kbps * 2.0))
         cmd += ["-b:v", f"{v_kbps}k", "-maxrate", f"{maxrate}k", "-bufsize", f"{bufsize}k"]
     else:
+        cap_kbps = compute_capped_maxrate_kbps(
+            max_height=max_height,
+            codec=codec,
+            duration_sec=duration_sec,
+            source_bytes=source_bytes,
+            audio_bitrate=audio_bitrate,
+        )
         if use_nvenc:
-            cmd += ["-rc", "vbr", "-cq", str(quality), "-b:v", "0"]
+            # NVENC CQ runs ~4 points higher bitrate than x265 CRF at the same number
+            nvenc_cq = min(42, quality + 4)
+            cmd += [
+                "-rc", "vbr",
+                "-cq", str(nvenc_cq),
+                "-b:v", "0",
+                "-maxrate", f"{cap_kbps}k",
+                "-bufsize", f"{cap_kbps * 2}k",
+            ]
         else:
-            cmd += ["-crf", str(quality)]
+            cmd += [
+                "-crf", str(quality),
+                "-maxrate", f"{cap_kbps}k",
+                "-bufsize", f"{cap_kbps * 2}k",
+            ]
 
     cmd += [
         "-c:a",

@@ -13,22 +13,24 @@ import {
 } from '../src/presets.js';
 import { Store } from '../src/store.js';
 
-test('resolvePreset returns exact spec defaults and validates custom overrides', () => {
+test('resolvePreset returns calibrated data-saving defaults and validates custom overrides', () => {
   const def = resolvePreset('1080p_balanced');
   assert.deepEqual(def, {
     id: '1080p_balanced',
     label: '1080p Balanced',
     max_height: 1080,
     codec: 'h265',
-    quality: 26,
-    audio_bitrate: '128k',
+    quality: 28,
+    audio_bitrate: '96k',
     target_mb: null,
   });
   assert.equal(PRESETS['720p_data_saver'].max_height, 720);
+  assert.equal(PRESETS['720p_data_saver'].quality, 30);
   assert.equal(PRESETS['480p_ultra_light'].max_height, 480);
+  assert.equal(PRESETS['480p_ultra_light'].quality, 32);
   const compat = resolvePreset('1080p_compatible');
   assert.equal(compat.codec, 'h264');
-  assert.equal(compat.quality, 24);
+  assert.equal(compat.quality, 26);
   const custom = resolvePreset('custom', {
     max_height: 720,
     codec: 'h265',

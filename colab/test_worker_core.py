@@ -30,35 +30,64 @@ class TestWorkerCore(unittest.TestCase):
         gpu_h265 = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
             "/tmp/out.mp4",
-            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": None},
+            {"max_height": 1080, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": None},
             use_nvenc=True,
             duration_sec=120,
+            source_height=2160,
+            source_width=3840,
+            source_bytes=200_000_000,
         )
+        self.assertIn("-hwaccel", gpu_h265)
+        self.assertIn("auto", gpu_h265)
         self.assertIn("scale=-2:'min(ih,1080)'", gpu_h265)
         self.assertIn("hevc_nvenc", gpu_h265)
         self.assertIn("hvc1", gpu_h265)
-        self.assertIn("p5", gpu_h265)
+        self.assertIn("p3", gpu_h265)
         self.assertIn("-cq", gpu_h265)
-        self.assertIn("26", gpu_h265)
+        self.assertIn("32", gpu_h265)
+        self.assertIn("-maxrate", gpu_h265)
         self.assertIn("+faststart", gpu_h265)
+
+        # When source is already <= max_height with even dimensions, skip CPU scale filter for speed
+        no_scale_cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=120,
+            source_height=1080,
+            source_width=1920,
+            source_bytes=29_000_000,
+        )
+        self.assertNotIn("-vf", no_scale_cmd)
+        # Source is ~1933 kbps total (~1837 kbps video) -> capped below source so output shrinks, never bloats
+        maxrate_idx = no_scale_cmd.index("-maxrate")
+        maxrate_kbps = int(no_scale_cmd[maxrate_idx + 1].rstrip("k"))
+        self.assertLess(maxrate_kbps, 1200)
+        self.assertGreaterEqual(maxrate_kbps, 350)
 
         cpu_h265 = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
             "/tmp/out.mp4",
-            {"max_height": 720, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": None},
+            {"max_height": 720, "codec": "h265", "quality": 30, "audio_bitrate": "64k", "target_mb": None},
             use_nvenc=False,
             duration_sec=120,
+            source_height=1080,
+            source_width=1920,
         )
         self.assertIn("libx265", cpu_h265)
         self.assertIn("-crf", cpu_h265)
+        self.assertIn("fast", cpu_h265)
         self.assertIn("hvc1", cpu_h265)
 
         gpu_h264 = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
             "/tmp/out.mp4",
-            {"max_height": 1080, "codec": "h264", "quality": 24, "audio_bitrate": "128k", "target_mb": None},
+            {"max_height": 1080, "codec": "h264", "quality": 26, "audio_bitrate": "96k", "target_mb": None},
             use_nvenc=True,
             duration_sec=120,
+            source_height=2160,
+            source_width=3840,
         )
         self.assertIn("h264_nvenc", gpu_h264)
         self.assertNotIn("hvc1", gpu_h264)
@@ -66,7 +95,7 @@ class TestWorkerCore(unittest.TestCase):
         target_cmd = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
             "/tmp/out.mp4",
-            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": 50},
+            {"max_height": 1080, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": 50},
             use_nvenc=True,
             duration_sec=300,
         )
@@ -89,6 +118,9 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("/tmp/job/cookies.txt", cmd)
         self.assertTrue(any("aria2c" in arg for arg in cmd))
         self.assertTrue(any("height<=1080" in arg for arg in cmd))
+        # Prefer hardware-decodable codecs (h264) over CPU-heavy AV1 for fast GPU transcoding
+        self.assertIn("-S", cmd)
+        self.assertTrue(any("vcodec:h264" in arg for arg in cmd))
 
     def test_parse_ffmpeg_progress_line(self):
         p = worker_core.parse_ffmpeg_progress_line("out_time_us=30000000", 60.0)
@@ -131,6 +163,8 @@ class TestWorkerCore(unittest.TestCase):
         # Finding #13: failure cleanup, process group cancel, and non-deadlocking ffmpeg stderr
         self.assertIn("start_new_session=True", all_source)
         self.assertIn("killpg", all_source)
+        # Never return a compressed file larger than the original source
+        self.assertIn("out_size >= orig_size", all_source)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1
@@ -143,16 +177,16 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("filename*=UTF-8''", hdr)
 
     def test_target_mb_with_zero_duration_falls_back_to_cq_instead_of_huge_bitrate(self):
-        # Finding #13
+        # Finding #13: target_mb with zero duration falls back to CQ instead of huge bitrate
         cmd = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
             "/tmp/out.mp4",
-            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": 100},
+            {"max_height": 1080, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": 100},
             use_nvenc=True,
             duration_sec=0.0,
         )
         self.assertIn("-cq", cmd)
-        self.assertNotIn("-maxrate", cmd)
+        self.assertNotIn("819072k", cmd)
 
     def test_get_unique_drive_path_deduplicates_existing_files(self):
         # Finding #13
