@@ -2,6 +2,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const PRESETS = Object.freeze({
+  '1080p_sharp': Object.freeze({
+    id: '1080p_sharp',
+    label: '1080p Sharp (High Quality)',
+    max_height: 1080,
+    codec: 'h265',
+    quality: 23,
+    audio_bitrate: '128k',
+    target_mb: null,
+  }),
   '1080p_balanced': Object.freeze({
     id: '1080p_balanced',
     label: '1080p Balanced',

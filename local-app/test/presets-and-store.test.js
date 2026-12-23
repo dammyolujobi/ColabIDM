@@ -28,6 +28,16 @@ test('resolvePreset returns calibrated data-saving defaults and validates custom
   assert.equal(PRESETS['720p_data_saver'].quality, 30);
   assert.equal(PRESETS['480p_ultra_light'].max_height, 480);
   assert.equal(PRESETS['480p_ultra_light'].quality, 32);
+  const sharp = resolvePreset('1080p_sharp');
+  assert.deepEqual(sharp, {
+    id: '1080p_sharp',
+    label: '1080p Sharp (High Quality)',
+    max_height: 1080,
+    codec: 'h265',
+    quality: 23,
+    audio_bitrate: '128k',
+    target_mb: null,
+  });
   const compat = resolvePreset('1080p_compatible');
   assert.equal(compat.codec, 'h264');
   assert.equal(compat.quality, 26);

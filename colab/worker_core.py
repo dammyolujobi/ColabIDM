@@ -84,15 +84,17 @@ def compute_capped_maxrate_kbps(
     duration_sec: float = 0.0,
     source_bytes: int = 0,
     audio_bitrate: str = "96k",
+    quality: int = 28,
 ) -> int:
+    is_sharp = int(quality or 28) <= 24
     if max_height <= 480:
-        ceiling, floor = 500, 150
+        ceiling, floor = (750 if is_sharp else 500), 150
     elif max_height <= 720:
-        ceiling, floor = 1000, 240
+        ceiling, floor = (1500 if is_sharp else 1000), 240
     elif max_height <= 1080:
-        ceiling, floor = 1800, 350
+        ceiling, floor = (2800 if is_sharp else 1800), 350
     else:
-        ceiling, floor = 3500, 600
+        ceiling, floor = (5500 if is_sharp else 3500), 600
 
     if str(codec).lower() == "h264":
         ceiling = int(round(ceiling * 1.25))
@@ -101,7 +103,8 @@ def compute_capped_maxrate_kbps(
         audio_kbps = parse_audio_bitrate_kbps(audio_bitrate)
         total_src_kbps = (int(source_bytes) * 8.0) / (float(duration_sec) * 1000.0)
         src_video_kbps = max(floor, int(total_src_kbps) - audio_kbps)
-        source_cap = max(floor, int(src_video_kbps * 0.55))
+        ratio = 0.70 if is_sharp else 0.55
+        source_cap = max(floor, int(src_video_kbps * ratio))
         return max(floor, min(ceiling, source_cap))
 
     return ceiling
@@ -159,9 +162,15 @@ def build_ffmpeg_command(
         cmd += ["-tag:v", "hvc1"]
 
     if use_nvenc:
-        cmd += ["-preset", "p3"]
+        nvenc_preset = "p4" if quality <= 24 else "p3"
+        cmd += [
+            "-preset", nvenc_preset,
+            "-spatial-aq", "1",
+            "-aq-strength", "8",
+            "-rc-lookahead", "20",
+        ]
     else:
-        cmd += ["-preset", "fast"]
+        cmd += ["-preset", "medium" if quality <= 24 else "fast"]
 
     if target_mb is not None and float(target_mb) > 0 and duration_sec and float(duration_sec) > 0:
         v_kbps = compute_target_video_bitrate_kbps(float(target_mb), duration_sec, audio_bitrate)
@@ -175,6 +184,7 @@ def build_ffmpeg_command(
             duration_sec=duration_sec,
             source_bytes=source_bytes,
             audio_bitrate=audio_bitrate,
+            quality=quality,
         )
         if use_nvenc:
             # NVENC CQ runs ~4 points higher bitrate than x265 CRF at the same number

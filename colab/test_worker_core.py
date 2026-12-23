@@ -45,8 +45,28 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("p3", gpu_h265)
         self.assertIn("-cq", gpu_h265)
         self.assertIn("32", gpu_h265)
+        self.assertIn("-spatial-aq", gpu_h265)
+        self.assertIn("-aq-strength", gpu_h265)
+        self.assertIn("-rc-lookahead", gpu_h265)
         self.assertIn("-maxrate", gpu_h265)
         self.assertIn("+faststart", gpu_h265)
+
+        # Sharp preset (quality <= 24) uses higher precision preset p4 and higher source cap (~70%)
+        sharp_cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h265", "quality": 23, "audio_bitrate": "128k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=1320,
+            source_height=1080,
+            source_width=1920,
+            source_bytes=438_000_000,
+        )
+        self.assertIn("p4", sharp_cmd)
+        self.assertIn("27", sharp_cmd)
+        sharp_maxrate = int(sharp_cmd[sharp_cmd.index("-maxrate") + 1].rstrip("k"))
+        self.assertGreaterEqual(sharp_maxrate, 1700)
+        self.assertLessEqual(sharp_maxrate, 2800)
 
         # When source is already <= max_height with even dimensions, skip CPU scale filter for speed
         no_scale_cmd = worker_core.build_ffmpeg_command(
