@@ -136,13 +136,13 @@ function renderStatus() {
   if (colab.connected) {
     el.colabStatusPill.classList.remove('pill-offline');
     el.colabStatusPill.classList.add('pill-online');
-    const gpuLabel = colab.gpu || 'CPU';
-    const diskLabel = colab.free_disk_bytes ? ` • ${formatBytes(colab.free_disk_bytes)} free` : '';
-    el.colabStatusText.textContent = `Connected • ${gpuLabel}${diskLabel}`;
+    const gpuLabel = colab.gpu ? colab.gpu.replace(/^Tesla\s+/i, '') : 'CPU';
+    const diskLabel = colab.free_disk_bytes ? ` · ${formatBytes(colab.free_disk_bytes)} free` : '';
+    el.colabStatusText.textContent = `${gpuLabel}${diskLabel}`;
   } else {
     el.colabStatusPill.classList.remove('pill-online');
     el.colabStatusPill.classList.add('pill-offline');
-    el.colabStatusText.textContent = 'Colab Disconnected — Click to Connect';
+    el.colabStatusText.textContent = 'Colab Offline';
   }
 
   if (config.colabNotebookUrl) {
@@ -155,13 +155,26 @@ function renderStatus() {
   if (colab.connected && colab.drive_mounted) {
     el.saveToDriveCheck.disabled = false;
     el.driveCopyRow.classList.remove('disabled');
-    el.driveCopyLabel.textContent = 'Also save copy to Google Drive';
+    el.driveCopyLabel.textContent = 'Save copy to Google Drive';
   } else {
     el.saveToDriveCheck.checked = false;
     el.saveToDriveCheck.disabled = true;
     el.driveCopyRow.classList.add('disabled');
-    el.driveCopyLabel.textContent = 'Also save copy to Google Drive (enable SAVE_TO_DRIVE in Colab)';
+    el.driveCopyLabel.textContent = 'Save copy to Google Drive (requires Drive enabled in Colab)';
   }
+}
+
+function fileTypeIconSvg(job) {
+  const kind = job.jobType || classifyUrlKindClient(job.filename || job.url || '');
+  const paths = {
+    video: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2.5v9L17 14"/>',
+    pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+    audio: '<path d="M9 18V6l10-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/>',
+    image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5-8 8"/>',
+    archive: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M9 8h3M12 11h3M9 14h3"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  };
+  return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind] || paths.file}</svg>`;
 }
 
 function stageBadgeText(job) {
@@ -203,36 +216,36 @@ function renderJobs() {
     return true;
   });
 
-  el.toolbarMeta.textContent = `${filtered.length} download${filtered.length === 1 ? '' : 's'}`;
+  el.toolbarMeta.textContent = `${filtered.length} ${filtered.length === 1 ? 'item' : 'items'}`;
   const failedCount = all.filter((j) => j.status === 'failed').length;
   if (failedCount > 0) {
     el.retryAllFailedBtn.hidden = false;
-    el.retryAllFailedBtn.textContent = `Retry All Failed (${failedCount})`;
+    el.retryAllFailedBtn.textContent = `Retry failed (${failedCount})`;
   } else {
     el.retryAllFailedBtn.hidden = true;
   }
 
   if (filtered.length === 0) {
+    const emptyTitle = state.filter === 'active'
+      ? 'No active downloads'
+      : state.filter === 'completed'
+        ? 'No completed downloads'
+        : 'Queue is empty';
+    const emptyDesc = state.status?.colab?.connected
+      ? 'Paste a file, video, PDF, or webpage URL to compress and download.'
+      : 'Connect your Colab worker from <code>colab/colab_worker.ipynb</code>, then paste a URL or use the browser extension.';
     el.jobList.innerHTML = `
       <div class="empty-state">
-        <h3>Ready to shrink &amp; download videos or any file</h3>
-        <p>Connect your Google Colab worker once, then grab videos or any file (.iso, .csv, .pdf, .exe, .tar) from any website using the Chrome/Edge extension or <strong>+ Add URL</strong>.</p>
-        <div class="steps-grid">
-          <div class="step-box">
-            <strong>1. Start Colab Worker</strong>
-            <span>Open <code>colab_worker.ipynb</code> on a T4/L4 GPU and click Run All.</span>
-          </div>
-          <div class="step-box">
-            <strong>2. Paste Connection Code</strong>
-            <span>Click the Colab pill in the top bar and paste the printed code.</span>
-          </div>
-          <div class="step-box">
-            <strong>3. Grab Any Video</strong>
-            <span>Click the ColabIDM browser icon on any site or paste a URL here.</span>
-          </div>
+        <h3>${emptyTitle}</h3>
+        <p>${emptyDesc}</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary" type="button" id="emptyAddBtn">Add URL</button>
+          ${state.status?.colab?.connected ? '' : '<button class="btn btn-ghost" type="button" id="emptyConnectBtn">Connect Colab</button>'}
         </div>
       </div>
     `;
+    document.getElementById('emptyAddBtn')?.addEventListener('click', () => document.getElementById('openAddBtn')?.click());
+    document.getElementById('emptyConnectBtn')?.addEventListener('click', () => el.colabStatusPill.click());
     return;
   }
 
@@ -284,7 +297,8 @@ function renderJobs() {
       const fill = card.querySelector('.progress-fill');
       if (fill) fill.style.width = `${pct}%`;
       const stats = card.querySelector('.progress-stats');
-      if (stats) stats.textContent = `${pct}%${speedPart ? ` • ${speedPart}` : ''}`;
+      const statsText = `${pct}%${speedPart ? ` · ${speedPart}` : ''}`;
+      if (stats) stats.textContent = statsText;
       const sizeEl = card.querySelector('.job-size');
       if (sizeEl) {
         sizeEl.textContent = sizeText;
@@ -292,7 +306,7 @@ function renderJobs() {
       }
       const savingsEl = card.querySelector('.savings-chip');
       if (savingsEl) {
-        savingsEl.textContent = savingsText;
+        savingsEl.textContent = savingsText ? `-${savingsText.replace(/\s*saved$/i, '')}` : '';
         savingsEl.hidden = !savingsText;
       }
       if (showSegToggle && isSegExpanded) {
@@ -338,21 +352,23 @@ function renderJobs() {
       }
 
       const presetLabel = job.mode === 'direct' ? 'Direct' : (job.preset?.label || 'Colab');
-      const driveBadge = job.drivePath ? `<span class="badge">Drive Copy</span>` : '';
+      const shortSavings = savingsText ? `-${savingsText.replace(/\s*saved$/i, '')}` : '';
+      const drivePart = job.drivePath ? `<span class="meta-sep">·</span><span>Drive</span>` : '';
 
       const wrapper = document.createElement('div');
       wrapper.innerHTML = `
         <article class="job-card" data-job-id="${escapeHtml(job.id)}" data-sig="${escapeHtml(sig)}">
-          <div class="job-top">
+          <div class="job-main">
+            <div class="file-icon">${fileTypeIconSvg(job)}</div>
             <div class="job-title-wrap">
               <div class="job-filename" title="${escapeHtml(job.filename)}">${escapeHtml(job.filename)}</div>
               <div class="job-meta">
-                <span class="badge badge-${escapeHtml(job.status)}">${escapeHtml(stageBadgeText(job))}</span>
-                <span>${escapeHtml(job.domain || '')}</span>
-                <span class="badge">${escapeHtml(presetLabel)}</span>
-                ${driveBadge}
+                <span class="status-label badge-${escapeHtml(job.status)}"><span class="status-dot"></span>${escapeHtml(stageBadgeText(job))}</span>
+                ${job.domain ? `<span class="meta-sep">·</span><span>${escapeHtml(job.domain)}</span>` : ''}
+                <span class="meta-sep">·</span><span>${escapeHtml(presetLabel)}</span>
+                ${drivePart}
                 <span class="job-size"${sizeText ? '' : ' hidden'}>${escapeHtml(sizeText)}</span>
-                <span class="savings-chip"${savingsText ? '' : ' hidden'}>${escapeHtml(savingsText)}</span>
+                <span class="savings-chip"${shortSavings ? '' : ' hidden'}>${escapeHtml(shortSavings)}</span>
               </div>
             </div>
             <div class="job-actions">${actions.join('')}</div>
@@ -362,7 +378,7 @@ function renderJobs() {
             <div class="progress-track">
               <div class="progress-fill stage-${escapeHtml(job.status)}" style="width:${pct}%"></div>
             </div>
-            <div class="progress-stats">${pct}%${speedPart ? ` • ${escapeHtml(speedPart)}` : ''}</div>
+            <div class="progress-stats">${pct}%${speedPart ? ` · ${escapeHtml(speedPart)}` : ''}</div>
           </div>
 
           ${segBarsHtml}

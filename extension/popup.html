@@ -9,88 +9,94 @@
   <div class="popup">
     <header class="header">
       <div class="brand">
-        <span class="logo">⚡</span>
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v11" />
+            <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+            <path d="M5 19h14" />
+          </svg>
+        </span>
         <strong>ColabIDM</strong>
       </div>
       <div class="header-btns">
-        <button id="wakeColabBtn" class="btn-link" type="button" hidden>Wake Colab ↗</button>
+        <button id="wakeColabBtn" class="btn-link" type="button" hidden>Open Colab</button>
         <button id="openDashboardBtn" class="btn-link" type="button" hidden>Dashboard</button>
       </div>
     </header>
 
     <div class="status-bar">
-      <div id="appStatus" class="status-pill offline">Checking local app...</div>
-      <div id="colabStatus" class="status-pill offline" hidden>Colab Offline</div>
+      <div id="appStatus" class="status-pill offline">Checking…</div>
+      <div id="colabStatus" class="status-pill offline" hidden>Colab offline</div>
     </div>
 
     <div id="offlineNotice" class="notice" hidden>
-      Local app is offline. Run <code>start-colab-idm.bat</code> on your PC first.
+      Local app is offline. Run <code>start-colab-idm.bat</code> first.
     </div>
 
     <div class="controls">
       <label class="field">
-        <span>Compression Preset</span>
+        <span>Preset</span>
         <select id="presetSelect">
-          <optgroup label="Video Compression (GPU)">
-            <option value="4k_compressed">4K Compressed (2160p • H.265)</option>
-            <option value="1440p_compressed">1440p 2K Compressed (H.265)</option>
-            <option value="1080p_sharp">1080p Sharp (High Quality)</option>
+          <optgroup label="Video (GPU)">
+            <option value="4k_compressed">4K Compressed (2160p, H.265)</option>
+            <option value="1440p_compressed">1440p Compressed (H.265)</option>
+            <option value="1080p_sharp">1080p Sharp (High quality)</option>
             <option value="1080p_balanced">1080p Balanced (H.265)</option>
             <option value="720p_data_saver">720p Data Saver (H.265)</option>
             <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
             <option value="1080p_compatible">1080p Compatible (H.264)</option>
           </optgroup>
-          <optgroup label="PDFs &amp; Textbooks (60–90% Smaller)">
-            <option value="pdf_ebook">PDF E-book (150 DPI • Crisp Text)</option>
-            <option value="pdf_screen">PDF Data Saver (72 DPI • Max Shrink)</option>
+          <optgroup label="PDF &amp; Documents">
+            <option value="pdf_ebook">PDF E-book (150 DPI)</option>
+            <option value="pdf_screen">PDF Data Saver (72 DPI)</option>
           </optgroup>
-          <optgroup label="Audio / Podcasts (50–95% Smaller)">
-            <option value="audio_opus_64k">Audio Opus 64k (Music/Podcast)</option>
-            <option value="audio_opus_48k">Audio Opus 48k (Speech/Lectures)</option>
-            <option value="audio_opus_96k">Audio Opus 96k (High Quality)</option>
+          <optgroup label="Audio (Opus)">
+            <option value="audio_opus_64k">Opus 64k (Music/Podcast)</option>
+            <option value="audio_opus_48k">Opus 48k (Speech/Lectures)</option>
+            <option value="audio_opus_96k">Opus 96k (High quality)</option>
           </optgroup>
-          <optgroup label="Images (50–85% Smaller)">
-            <option value="image_webp_80">Image WebP (Quality 80)</option>
-            <option value="image_webp_60">Image WebP Data Saver (Quality 60)</option>
+          <optgroup label="Images (WebP)">
+            <option value="image_webp_80">WebP Quality 80</option>
+            <option value="image_webp_60">WebP Quality 60</option>
           </optgroup>
-          <optgroup label="Smart Archive Repack (.zip / .tar.gz)">
-            <option value="archive_zstd_repack">Archive Repack (Lossless • L12)</option>
-            <option value="archive_zstd_ultra">Archive Repack Ultra (Lossless • L19)</option>
+          <optgroup label="Archives (.zip / .tar.gz)">
+            <option value="archive_zstd_repack">Archive Repack L12</option>
+            <option value="archive_zstd_ultra">Archive Repack L19</option>
           </optgroup>
-          <optgroup label="Any Other File — Lossless Auto-Unpack (Zstd)">
-            <option value="zstd_fast">Zstd Fast (Lossless • Level 6)</option>
-            <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12)</option>
-            <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19)</option>
+          <optgroup label="General Files (Zstd)">
+            <option value="zstd_fast">Zstd Fast (Level 6)</option>
+            <option value="zstd_balanced">Zstd Balanced (Level 12)</option>
+            <option value="zstd_ultra">Zstd Ultra (Level 19)</option>
           </optgroup>
         </select>
       </label>
       <label class="field">
-        <span>Filename (optional)</span>
+        <span>Filename <small>(optional)</small></span>
         <input id="filenameInput" type="text" placeholder="Auto from page title" />
       </label>
       <div class="intercept-row">
         <label class="intercept-toggle">
           <input id="interceptToggle" type="checkbox" checked />
-          <span>Catch browser downloads</span>
+          <span>Intercept downloads</span>
         </label>
         <select id="interceptMinSelect" aria-label="Minimum size to intercept">
           <option value="0">All sizes</option>
-          <option value="10485760">≥ 10 MB</option>
-          <option value="20971520" selected>≥ 20 MB</option>
-          <option value="52428800">≥ 50 MB</option>
+          <option value="10485760">&ge; 10 MB</option>
+          <option value="20971520" selected>&ge; 20 MB</option>
+          <option value="52428800">&ge; 50 MB</option>
         </select>
       </div>
     </div>
 
     <button id="capturePageBtn" class="btn btn-primary btn-full" type="button">
-      Compress Current Page
+      Download Current Page
     </button>
 
     <div id="feedback" class="feedback" hidden></div>
 
     <section class="detected-section">
       <div class="section-title">
-        <span>Detected Videos on This Tab</span>
+        <span>Detected media</span>
         <span id="detectedCount" class="count-badge">0</span>
       </div>
       <div id="videoList" class="video-list"></div>

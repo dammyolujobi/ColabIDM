@@ -3,38 +3,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ColabIDM — Cloud Compress &amp; Fast Download</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%233b82f6'/><text x='16' y='23' font-size='20' text-anchor='middle'>⚡</text></svg>" />
+  <title>ColabIDM</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b' stroke='%233f3f46'/%3E%3Cpath d='M16 7v12m0 0-5-5m5 5 5-5M9 24h14' fill='none' stroke='%23f4f4f5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-icon" aria-hidden="true">⚡</div>
-        <div>
-          <h1>ColabIDM</h1>
-          <span class="subtitle">Colab GPU &amp; Lossless Zstd Compress + Multi-Stream IDM</span>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v11" />
+            <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+            <path d="M5 19h14" />
+          </svg>
         </div>
+        <span class="brand-name">ColabIDM</span>
       </div>
 
       <div class="topbar-actions">
-        <button id="colabStatusPill" class="pill pill-offline" type="button" title="Click to connect Google Colab">
+        <button id="colabStatusPill" class="status-btn pill-offline" type="button" title="Configure Google Colab connection">
           <span class="dot"></span>
-          <span id="colabStatusText">Colab Disconnected</span>
+          <span id="colabStatusText">Offline</span>
         </button>
 
         <button id="wakeColabBtn" class="btn btn-ghost btn-sm" type="button" hidden title="Open your Google Colab notebook">
-          Wake Colab ↗
+          Open Colab
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 17 17 7" />
+            <path d="M8 7h9v9" />
+          </svg>
         </button>
 
-        <div id="dataSavedBadge" class="pill pill-saved" title="Total internet data saved by cloud compression">
-          <span>Saved</span>
+        <div id="dataSavedBadge" class="saved-stat" title="Total data saved by cloud compression">
+          <span class="saved-label">Saved</span>
           <strong id="dataSavedValue">0 B</strong>
         </div>
 
-        <button id="openAddBtn" class="btn btn-primary" type="button">+ Add URL</button>
-        <button id="openSettingsBtn" class="btn btn-ghost" type="button">Settings</button>
+        <span class="topbar-sep" aria-hidden="true"></span>
+
+        <button id="openSettingsBtn" class="btn btn-ghost btn-icon" type="button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+
+        <button id="openAddBtn" class="btn btn-primary" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add URL
+        </button>
       </div>
     </header>
 
@@ -46,8 +66,8 @@
           <button class="tab" data-filter="completed" type="button">Completed</button>
         </div>
         <div class="toolbar-right">
-          <button id="retryAllFailedBtn" class="btn btn-ghost btn-sm" type="button" hidden>Retry All Failed</button>
-          <div class="toolbar-meta" id="toolbarMeta">0 downloads</div>
+          <button id="retryAllFailedBtn" class="btn btn-ghost btn-sm" type="button" hidden>Retry failed</button>
+          <div class="toolbar-meta" id="toolbarMeta">0 items</div>
         </div>
       </div>
 
@@ -59,16 +79,16 @@
   <dialog id="colabModal" class="modal">
     <form id="colabForm" class="modal-card" method="dialog">
       <div class="modal-header">
-        <h2>Connect Google Colab Worker</h2>
-        <button type="button" class="icon-close" data-close="colabModal">&times;</button>
+        <h2>Connect Colab Worker</h2>
+        <button type="button" class="icon-close" data-close="colabModal" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
         <p class="hint">
-          Open <code>colab/colab_worker.ipynb</code> in Google Colab (T4/L4 GPU), click <strong>Run All</strong>, and paste the printed Connection Code below.
+          Run <code>colab/colab_worker.ipynb</code> in Google Colab, then paste the connection code printed at the bottom.
         </p>
         <label class="field">
-          <span>Connection Code</span>
-          <input id="connectionCodeInput" type="text" placeholder="colabidm://https://xxxx.trycloudflare.com#token" required />
+          <span>Connection code</span>
+          <input id="connectionCodeInput" type="text" placeholder="colabidm://https://...#token" required />
         </label>
         <div id="colabModalError" class="form-error" hidden></div>
       </div>
@@ -83,17 +103,17 @@
   <dialog id="addUrlModal" class="modal">
     <form id="addUrlForm" class="modal-card" method="dialog">
       <div class="modal-header">
-        <h2>Add Download</h2>
-        <button type="button" class="icon-close" data-close="addUrlModal">&times;</button>
+        <h2>New Download</h2>
+        <button type="button" class="icon-close" data-close="addUrlModal" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
         <label class="field">
-          <span>File, Video, or Page URL</span>
-          <input id="urlInput" type="url" placeholder="https://example.com/file.iso, video.mp4, or any webpage" required />
+          <span>URL</span>
+          <input id="urlInput" type="url" placeholder="https://example.com/file.pdf, video.mp4, or page URL" required />
         </label>
 
         <label class="field">
-          <span>Filename (optional)</span>
+          <span>Filename <span class="opt">(optional)</span></span>
           <input id="filenameInput" type="text" placeholder="Auto-detected from URL" />
         </label>
 
@@ -102,67 +122,67 @@
             <input type="radio" name="mode" value="colab" checked />
             <div>
               <strong>Compress on Colab</strong>
-              <small>Shrink videos (GPU) or any file (Lossless Zstd) before downloading</small>
+              <small>Shrink before downloading</small>
             </div>
           </label>
           <label class="radio-card" id="directModeCard">
             <input type="radio" name="mode" value="direct" id="directModeRadio" />
             <div>
-              <strong>Direct (No Colab)</strong>
-              <small id="directModeHint">Fast multi-stream for direct files (.mp4, .iso, .zip, .pdf)</small>
+              <strong>Direct</strong>
+              <small id="directModeHint">Multi-stream without Colab</small>
             </div>
           </label>
         </div>
 
         <div id="colabOptionsBlock">
           <label class="field">
-            <span>Compression Preset</span>
+            <span>Compression preset</span>
             <select id="presetSelect">
-              <optgroup label="Video Compression (GPU)">
-                <option value="4k_compressed">4K Compressed (2160p • H.265 • 128k)</option>
-                <option value="1440p_compressed">1440p 2K Compressed (H.265 • 128k)</option>
-                <option value="1080p_sharp">1080p Sharp (High Quality • Crisp Text • 128k)</option>
-                <option value="1080p_balanced">1080p Balanced (H.265 • High Savings • 96k)</option>
-                <option value="720p_data_saver">720p Data Saver (H.265 • Small • 64k)</option>
-                <option value="480p_ultra_light">480p Ultra-Light (H.265 • Tiny • 64k)</option>
-                <option value="1080p_compatible">1080p Compatible (H.264 • Universal • 96k)</option>
-                <option value="custom">Custom Video...</option>
+              <optgroup label="Video (GPU)">
+                <option value="4k_compressed">4K Compressed (2160p, H.265)</option>
+                <option value="1440p_compressed">1440p Compressed (H.265)</option>
+                <option value="1080p_sharp">1080p Sharp (High quality, H.265)</option>
+                <option value="1080p_balanced">1080p Balanced (H.265, 96k audio)</option>
+                <option value="720p_data_saver">720p Data Saver (H.265, 64k audio)</option>
+                <option value="480p_ultra_light">480p Ultra-Light (H.265, 64k audio)</option>
+                <option value="1080p_compatible">1080p Compatible (H.264)</option>
+                <option value="custom">Custom video…</option>
               </optgroup>
-              <optgroup label="PDFs &amp; Textbooks (60–90% Smaller)">
-                <option value="pdf_ebook">PDF E-book (150 DPI • Crisp Text)</option>
-                <option value="pdf_screen">PDF Data Saver (72 DPI • Max Shrink)</option>
+              <optgroup label="PDF &amp; Documents">
+                <option value="pdf_ebook">PDF E-book (150 DPI, crisp text)</option>
+                <option value="pdf_screen">PDF Data Saver (72 DPI, smallest)</option>
               </optgroup>
-              <optgroup label="Audio / Podcasts / Lectures (50–95% Smaller)">
-                <option value="audio_opus_64k">Audio Opus 64k (Music &amp; Podcasts)</option>
-                <option value="audio_opus_48k">Audio Opus 48k (Speech &amp; Lectures • Max Shrink)</option>
-                <option value="audio_opus_96k">Audio Opus 96k (High Quality Music)</option>
+              <optgroup label="Audio (Opus)">
+                <option value="audio_opus_64k">Opus 64k (Music &amp; podcasts)</option>
+                <option value="audio_opus_48k">Opus 48k (Speech &amp; lectures)</option>
+                <option value="audio_opus_96k">Opus 96k (High quality)</option>
               </optgroup>
-              <optgroup label="Images (50–85% Smaller)">
-                <option value="image_webp_80">Image WebP (Quality 80 • Balanced)</option>
-                <option value="image_webp_60">Image WebP Data Saver (Quality 60 • Max Shrink)</option>
+              <optgroup label="Images (WebP)">
+                <option value="image_webp_80">WebP Quality 80 (Balanced)</option>
+                <option value="image_webp_60">WebP Quality 60 (Smallest)</option>
               </optgroup>
-              <optgroup label="Smart Archive Repack (.zip / .tar.gz • Lossless)">
-                <option value="archive_zstd_repack">Smart Archive Repack (Lossless • L12 • Auto-Restores)</option>
-                <option value="archive_zstd_ultra">Smart Archive Repack Ultra (Lossless • L19 • Max Shrink)</option>
+              <optgroup label="Archives (.zip / .tar.gz)">
+                <option value="archive_zstd_repack">Archive Repack L12 (Lossless)</option>
+                <option value="archive_zstd_ultra">Archive Repack L19 (Max shrink)</option>
               </optgroup>
-              <optgroup label="Any Other File — Lossless Auto-Unpack (Zstd)">
-                <option value="zstd_fast">Zstd Fast (Lossless • Level 6 • Auto-Unpacks)</option>
-                <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12 • Auto-Unpacks)</option>
-                <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19 • Max Shrink)</option>
+              <optgroup label="General Files (Zstd)">
+                <option value="zstd_fast">Zstd Fast (Level 6, lossless)</option>
+                <option value="zstd_balanced">Zstd Balanced (Level 12, lossless)</option>
+                <option value="zstd_ultra">Zstd Ultra (Level 19, max shrink)</option>
               </optgroup>
             </select>
           </label>
 
           <div id="customPresetFields" class="custom-grid" hidden>
             <label class="field">
-              <span>Max Height (px)</span>
+              <span>Max height (px)</span>
               <input id="customHeight" type="number" min="144" max="4320" value="1080" />
             </label>
             <label class="field">
               <span>Codec</span>
               <select id="customCodec">
-                <option value="h265">H.265 (Smallest)</option>
-                <option value="h264">H.264 (Universal)</option>
+                <option value="h265">H.265 (smallest)</option>
+                <option value="h264">H.264 (universal)</option>
               </select>
             </label>
             <label class="field">
@@ -170,7 +190,7 @@
               <input id="customQuality" type="number" min="18" max="38" value="26" />
             </label>
             <label class="field">
-              <span>Audio Bitrate</span>
+              <span>Audio bitrate</span>
               <select id="customAudio">
                 <option value="64k">64k</option>
                 <option value="96k">96k</option>
@@ -179,14 +199,14 @@
               </select>
             </label>
             <label class="field field-wide">
-              <span>Optional Target Size (MB — leave blank to use CQ)</span>
+              <span>Target size (MB) <span class="opt">(optional, overrides CQ)</span></span>
               <input id="customTargetMb" type="number" min="1" placeholder="e.g. 250" />
             </label>
           </div>
 
           <label class="checkbox-row" id="driveCopyRow">
             <input type="checkbox" id="saveToDriveCheck" />
-            <span id="driveCopyLabel">Also save copy to Google Drive</span>
+            <span id="driveCopyLabel">Save copy to Google Drive</span>
           </label>
         </div>
 
@@ -194,7 +214,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close="addUrlModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Start Download</button>
+        <button type="submit" class="btn btn-primary">Download</button>
       </div>
     </form>
   </dialog>
@@ -204,20 +224,20 @@
     <form id="settingsForm" class="modal-card" method="dialog">
       <div class="modal-header">
         <h2>Settings</h2>
-        <button type="button" class="icon-close" data-close="settingsModal">&times;</button>
+        <button type="button" class="icon-close" data-close="settingsModal" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
         <label class="field">
-          <span>Download Folder</span>
+          <span>Download folder</span>
           <input id="settingDownloadDir" type="text" required />
         </label>
 
         <label class="field">
-          <span>Default Video Compression Preset</span>
+          <span>Default video preset</span>
           <select id="settingDefaultPreset">
-            <option value="4k_compressed">4K Compressed (2160p • H.265)</option>
-            <option value="1440p_compressed">1440p 2K Compressed (H.265)</option>
-            <option value="1080p_sharp">1080p Sharp (High Quality • Crisp Text)</option>
+            <option value="4k_compressed">4K Compressed (2160p, H.265)</option>
+            <option value="1440p_compressed">1440p Compressed (H.265)</option>
+            <option value="1080p_sharp">1080p Sharp (High quality)</option>
             <option value="1080p_balanced">1080p Balanced (H.265)</option>
             <option value="720p_data_saver">720p Data Saver (H.265)</option>
             <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
@@ -226,21 +246,21 @@
         </label>
 
         <label class="field">
-          <span>Default File Compression Preset (Any File — Lossless Auto-Unpack)</span>
+          <span>Default general file preset</span>
           <select id="settingDefaultFilePreset">
-            <option value="zstd_fast">Zstd Fast (Lossless • Level 6)</option>
-            <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12)</option>
-            <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19)</option>
+            <option value="zstd_fast">Zstd Fast (Level 6)</option>
+            <option value="zstd_balanced">Zstd Balanced (Level 12)</option>
+            <option value="zstd_ultra">Zstd Ultra (Level 19)</option>
           </select>
         </label>
 
         <label class="field">
-          <span>Colab Notebook URL (optional — enables 1-click "Wake Colab" button)</span>
+          <span>Colab notebook URL <span class="opt">(optional)</span></span>
           <input id="settingNotebookUrl" type="url" placeholder="https://colab.research.google.com/drive/..." />
         </label>
 
         <label class="field">
-          <span>Parallel Connections: <strong id="connectionsVal">8</strong></span>
+          <span>Parallel connections <strong id="connectionsVal" class="mono-val">8</strong></span>
           <input id="settingConnections" type="range" min="1" max="16" value="8" />
         </label>
 
@@ -248,7 +268,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close="settingsModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Settings</button>
+        <button type="submit" class="btn btn-primary">Save</button>
       </div>
     </form>
   </dialog>
