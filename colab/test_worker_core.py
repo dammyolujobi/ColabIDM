@@ -1,0 +1,132 @@
+import json
+import pathlib
+import unittest
+
+import worker_core
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+NOTEBOOK_PATH = REPO_ROOT / "colab" / "colab_worker.ipynb"
+
+
+class TestWorkerCore(unittest.TestCase):
+    def test_validate_job_id_accepts_safe_ids_and_rejects_traversal(self):
+        self.assertEqual(worker_core.validate_job_id("abc123_def-9"), "abc123_def-9")
+        for bad in ["", "../etc/passwd", "a/b", "a\\b", "..", "id with space"]:
+            with self.assertRaises(ValueError):
+                worker_core.validate_job_id(bad)
+
+    def test_compute_target_video_bitrate_kbps_and_floor(self):
+        # 100 MB over 600 seconds (~1365 kbps total) - 128k audio = ~1237 kbps
+        kbps = worker_core.compute_target_video_bitrate_kbps(100, 600, "128k")
+        self.assertGreaterEqual(kbps, 1200)
+        self.assertLessEqual(kbps, 1260)
+
+        # Extreme tiny target_mb on 2-hour video must clamp to 200 kbps floor, never negative
+        floor_kbps = worker_core.compute_target_video_bitrate_kbps(1, 7200, "128k")
+        self.assertEqual(floor_kbps, 200)
+
+    def test_build_ffmpeg_command_gpu_cpu_codecs_and_target_mb(self):
+        gpu_h265 = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=120,
+        )
+        self.assertIn("scale=-2:'min(ih,1080)'", gpu_h265)
+        self.assertIn("hevc_nvenc", gpu_h265)
+        self.assertIn("hvc1", gpu_h265)
+        self.assertIn("p5", gpu_h265)
+        self.assertIn("-cq", gpu_h265)
+        self.assertIn("26", gpu_h265)
+        self.assertIn("+faststart", gpu_h265)
+
+        cpu_h265 = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 720, "codec": "h265", "quality": 28, "audio_bitrate": "96k", "target_mb": None},
+            use_nvenc=False,
+            duration_sec=120,
+        )
+        self.assertIn("libx265", cpu_h265)
+        self.assertIn("-crf", cpu_h265)
+        self.assertIn("hvc1", cpu_h265)
+
+        gpu_h264 = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h264", "quality": 24, "audio_bitrate": "128k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=120,
+        )
+        self.assertIn("h264_nvenc", gpu_h264)
+        self.assertNotIn("hvc1", gpu_h264)
+
+        target_cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": 50},
+            use_nvenc=True,
+            duration_sec=300,
+        )
+        self.assertIn("-b:v", target_cmd)
+        self.assertIn("-maxrate", target_cmd)
+        self.assertIn("-bufsize", target_cmd)
+        self.assertNotIn("-cq", target_cmd)
+
+    def test_build_ytdlp_command_includes_height_headers_cookies_and_aria2c(self):
+        cmd = worker_core.build_ytdlp_command(
+            "https://example.com/watch?v=1",
+            "/tmp/job/source.%(ext)s",
+            max_height=1080,
+            headers={"referer": "https://example.com/", "user_agent": "Mozilla/5.0"},
+            cookies_path="/tmp/job/cookies.txt",
+            has_aria2c=True,
+        )
+        self.assertIn("yt-dlp", cmd[0])
+        self.assertIn("--cookies", cmd)
+        self.assertIn("/tmp/job/cookies.txt", cmd)
+        self.assertTrue(any("aria2c" in arg for arg in cmd))
+        self.assertTrue(any("height<=1080" in arg for arg in cmd))
+
+    def test_parse_ffmpeg_progress_line(self):
+        p = worker_core.parse_ffmpeg_progress_line("out_time_us=30000000", 60.0)
+        self.assertIsNotNone(p)
+        self.assertAlmostEqual(p["progress"], 50.0, places=1)
+        s = worker_core.parse_ffmpeg_progress_line("speed=4.2x", 60.0)
+        self.assertEqual(s, {"speed_text": "4.2x"})
+
+    def test_parse_byte_range(self):
+        self.assertEqual(worker_core.parse_byte_range("bytes=0-99", 1000), (0, 99))
+        self.assertEqual(worker_core.parse_byte_range("bytes=100-", 1000), (100, 999))
+        self.assertEqual(worker_core.parse_byte_range("bytes=-50", 1000), (950, 999))
+        self.assertIsNone(worker_core.parse_byte_range("bytes=2000-2500", 1000))
+        self.assertIsNone(worker_core.parse_byte_range("items=0-5", 1000))
+
+    def test_parse_cloudflared_url_and_connection_code(self):
+        log = "2026-12-23 INF |  https://alpha-beta-123.trycloudflare.com  |"
+        url = worker_core.parse_cloudflared_url(log)
+        self.assertEqual(url, "https://alpha-beta-123.trycloudflare.com")
+        self.assertEqual(
+            worker_core.format_connection_code(url, "tok_xyz"),
+            "colabidm://https://alpha-beta-123.trycloudflare.com#tok_xyz",
+        )
+
+    def test_colab_notebook_is_valid_nbformat_and_self_contained(self):
+        nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        all_source = "\n".join("".join(c.get("source", [])) for c in nb.get("cells", []))
+        self.assertIn("SAVE_TO_DRIVE = False", all_source)
+        self.assertIn("AUTO_DELETE_AFTER_DOWNLOAD = True", all_source)
+        self.assertIn("/api/health", all_source)
+        self.assertIn("drive_mounted", all_source)
+        self.assertIn("Bearer ", all_source)
+        self.assertIn("require_auth", all_source)
+        self.assertIn("Accept-Ranges", all_source)
+        self.assertIn("206", all_source)
+        self.assertIn("colabidm://", all_source)
+
+
+if __name__ == "__main__":
+    unittest.main()
