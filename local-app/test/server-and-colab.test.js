@@ -247,6 +247,10 @@ test('End-to-end Colab capture compresses, downloads to disk, tracks bytes saved
     assert.ok(finished.filePath.startsWith(dlDir));
     const savedFile = await fs.readFile(finished.filePath);
     assert.equal(savedFile.equals(colab.outputBuffer), true);
+    const delDeadline = Date.now() + 1000;
+    while (colab.deletedJobIds.length < 1 && Date.now() < delDeadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
     assert.equal(colab.deletedJobIds.length, 1);
 
     const statusRes = await fetch(`${baseUrl}/api/status`);
