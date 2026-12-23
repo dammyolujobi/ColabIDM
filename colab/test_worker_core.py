@@ -187,8 +187,9 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("stdin=subprocess.PIPE", all_source)
         self.assertIn("ServerAliveInterval=15", all_source)
         self.assertIn("NGROK_AUTHTOKEN", all_source)
-        # Re-runnable without Errno 98 or pyngrok "Authtoken already set" crash
-        self.assertIn("PyngrokConfig", all_source)
+        # Re-runnable without Errno 98 or pyngrok v3 YAML/schemes crash
+        self.assertIn("ngrok_sdk.forward", all_source)
+        self.assertNotIn("bind_tls=True", all_source)
         self.assertNotIn("ngrok.set_auth_token(", all_source)
         self.assertIn("pick_free_port", all_source)
 
