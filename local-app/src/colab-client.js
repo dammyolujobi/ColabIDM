@@ -48,7 +48,10 @@ export class ColabClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
 
     try {
-      const headers = { ...this.getAuthHeaders() };
+      const headers = {
+        ...this.getAuthHeaders(),
+        'ngrok-skip-browser-warning': '1',
+      };
       let payload;
       if (body !== undefined) {
         headers['Content-Type'] = 'application/json';
@@ -80,8 +83,13 @@ export class ColabClient {
       }
 
       if (!res.ok) {
+        const rawDetail = String(data?.detail || '');
+        const isHtml = /^\s*(<!doctype|<html)/i.test(rawDetail);
+        const cleanDetail = isHtml
+          ? `Tunnel disconnected (HTTP ${res.status}) — check your Colab cell and paste the latest Connection Code.`
+          : (rawDetail || `Colab returned HTTP ${res.status}`);
         throw new ColabError(
-          data?.detail || `Colab returned HTTP ${res.status}`,
+          cleanDetail,
           { statusCode: res.status >= 500 ? 502 : res.status, code: 'HTTP_ERROR' },
         );
       }

@@ -183,6 +183,10 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("googleapis.com/drive/v3/files/", all_source)
         self.assertIn("download_url", all_source)
         self.assertIn("download_headers", all_source)
+        # Keep SSH stdin open + keepalive + optional ngrok support so tunnel never drops mid-encode
+        self.assertIn("stdin=subprocess.PIPE", all_source)
+        self.assertIn("ServerAliveInterval=15", all_source)
+        self.assertIn("NGROK_AUTHTOKEN", all_source)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1

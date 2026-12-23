@@ -745,3 +745,29 @@ test('Colab ready job uses external fast download_url and download_headers (e.g.
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('ColabClient summarizes HTML tunnel error pages instead of dumping raw HTML', async () => {
+  const htmlSrv = http.createServer((_req, res) => {
+    res.writeHead(502, { 'Content-Type': 'text/html' });
+    res.end('<!doctype html><html><head><title>This tunnel isn\'t connected</title></head><body><h1>This tunnel isn\'t connected</h1></body></html>');
+  });
+  await new Promise((r) => htmlSrv.listen(0, '127.0.0.1', r));
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-html-'));
+  const app = createAppServer({ dataDir: tmp, publicDir: tmp, port: 0 });
+  const { baseUrl } = await app.start();
+  try {
+    const res = await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${htmlSrv.address().port}#tok12345` }),
+    });
+    assert.equal(res.status, 502);
+    const body = await res.json();
+    assert.equal(body.error.includes('<!doctype'), false);
+    assert.match(body.error, /tunnel/i);
+  } finally {
+    await app.stop();
+    await new Promise((r) => htmlSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
