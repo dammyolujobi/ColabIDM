@@ -7,6 +7,10 @@ from typing import Dict, List, Optional, Tuple
 
 JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TRYCLOUDFLARE_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+TUNNEL_URL_RE = re.compile(
+    r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:trycloudflare\.com|lhr\.life|lhr\.rocks|lhrtunnel\.link)",
+    re.IGNORECASE,
+)
 BYTE_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
@@ -247,6 +251,13 @@ def parse_cloudflared_url(text: str) -> Optional[str]:
     if not text:
         return None
     m = TRYCLOUDFLARE_RE.search(text)
+    return m.group(0) if m else None
+
+
+def parse_tunnel_url(text: str) -> Optional[str]:
+    if not text:
+        return None
+    m = TUNNEL_URL_RE.search(text)
     return m.group(0) if m else None
 
 

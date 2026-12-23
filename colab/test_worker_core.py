@@ -144,6 +144,12 @@ class TestWorkerCore(unittest.TestCase):
             worker_core.format_connection_code(url, "tok_xyz"),
             "colabidm://https://alpha-beta-123.trycloudflare.com#tok_xyz",
         )
+        lhr = worker_core.parse_tunnel_url("abc123.lhr.life tunneled with tls termination, https://abc123.lhr.life")
+        self.assertEqual(lhr, "https://abc123.lhr.life")
+        self.assertEqual(
+            worker_core.parse_tunnel_url(log),
+            "https://alpha-beta-123.trycloudflare.com",
+        )
 
     def test_colab_notebook_is_valid_nbformat_and_self_contained(self):
         nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
@@ -165,10 +171,11 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("killpg", all_source)
         # Never return a compressed file larger than the original source
         self.assertIn("out_size >= orig_size", all_source)
-        # Reliable Cloudflare tunnel startup on Colab: HTTP/2 + live self-check before printing code
+        # Reliable tunnel startup on Colab: instant wildcard localhost.run + cloudflared fallback
+        self.assertIn("nokey@localhost.run", all_source)
         self.assertIn("--protocol", all_source)
         self.assertIn("http2", all_source)
-        self.assertIn("Waiting for Cloudflare tunnel DNS", all_source)
+        self.assertIn("TUNNEL_PROVIDER", all_source)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1
