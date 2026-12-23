@@ -28,6 +28,26 @@ test('resolvePreset returns calibrated data-saving defaults and validates custom
   assert.equal(PRESETS['720p_data_saver'].quality, 30);
   assert.equal(PRESETS['480p_ultra_light'].max_height, 480);
   assert.equal(PRESETS['480p_ultra_light'].quality, 32);
+  const k4 = resolvePreset('4k_compressed');
+  assert.deepEqual(k4, {
+    id: '4k_compressed',
+    label: '4K Compressed (2160p)',
+    max_height: 2160,
+    codec: 'h265',
+    quality: 26,
+    audio_bitrate: '128k',
+    target_mb: null,
+  });
+  const k2 = resolvePreset('1440p_compressed');
+  assert.deepEqual(k2, {
+    id: '1440p_compressed',
+    label: '1440p 2K Compressed',
+    max_height: 1440,
+    codec: 'h265',
+    quality: 26,
+    audio_bitrate: '128k',
+    target_mb: null,
+  });
   const sharp = resolvePreset('1080p_sharp');
   assert.deepEqual(sharp, {
     id: '1080p_sharp',

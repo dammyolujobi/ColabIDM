@@ -68,6 +68,37 @@ class TestWorkerCore(unittest.TestCase):
         self.assertGreaterEqual(sharp_maxrate, 1700)
         self.assertLessEqual(sharp_maxrate, 2800)
 
+        # 4K preset keeps full 2160p resolution (no downscale) with 4K bitrate ceiling (6500k)
+        k4_cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in4k.mp4",
+            "/tmp/out4k.mp4",
+            {"max_height": 2160, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=600,
+            source_height=2160,
+            source_width=3840,
+            source_bytes=3_000_000_000,
+        )
+        self.assertNotIn("-vf", k4_cmd)
+        self.assertIn("p4", k4_cmd)
+        k4_maxrate = int(k4_cmd[k4_cmd.index("-maxrate") + 1].rstrip("k"))
+        self.assertEqual(k4_maxrate, 6500)
+
+        # 1440p preset uses 3600k ceiling
+        k2_cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in4k.mp4",
+            "/tmp/out1440.mp4",
+            {"max_height": 1440, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": None},
+            use_nvenc=True,
+            duration_sec=600,
+            source_height=2160,
+            source_width=3840,
+            source_bytes=3_000_000_000,
+        )
+        self.assertIn("scale=-2:'min(ih,1440)'", k2_cmd)
+        k2_maxrate = int(k2_cmd[k2_cmd.index("-maxrate") + 1].rstrip("k"))
+        self.assertEqual(k2_maxrate, 3600)
+
         # When source is already <= max_height with even dimensions, skip CPU scale filter for speed
         no_scale_cmd = worker_core.build_ffmpeg_command(
             "/tmp/in.mp4",
@@ -141,6 +172,15 @@ class TestWorkerCore(unittest.TestCase):
         # Prefer hardware-decodable codecs (h264) over CPU-heavy AV1 for fast GPU transcoding
         self.assertIn("-S", cmd)
         self.assertTrue(any("vcodec:h264" in arg for arg in cmd))
+
+        # For 4K/1440p (>1080p), prefer hardware-decodable VP9 over CPU-heavy 4K AV1 on T4
+        cmd_4k = worker_core.build_ytdlp_command(
+            "https://example.com/watch?v=4k",
+            "/tmp/job/source.%(ext)s",
+            max_height=2160,
+        )
+        self.assertTrue(any("height<=2160" in arg for arg in cmd_4k))
+        self.assertTrue(any("vcodec:vp9" in arg for arg in cmd_4k))
 
     def test_parse_ffmpeg_progress_line(self):
         p = worker_core.parse_ffmpeg_progress_line("out_time_us=30000000", 60.0)

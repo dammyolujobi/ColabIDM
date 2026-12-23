@@ -2,6 +2,24 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const PRESETS = Object.freeze({
+  '4k_compressed': Object.freeze({
+    id: '4k_compressed',
+    label: '4K Compressed (2160p)',
+    max_height: 2160,
+    codec: 'h265',
+    quality: 26,
+    audio_bitrate: '128k',
+    target_mb: null,
+  }),
+  '1440p_compressed': Object.freeze({
+    id: '1440p_compressed',
+    label: '1440p 2K Compressed',
+    max_height: 1440,
+    codec: 'h265',
+    quality: 26,
+    audio_bitrate: '128k',
+    target_mb: null,
+  }),
   '1080p_sharp': Object.freeze({
     id: '1080p_sharp',
     label: '1080p Sharp (High Quality)',

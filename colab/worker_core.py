@@ -47,6 +47,8 @@ def build_ytdlp_command(
 ) -> List[str]:
     h = max(144, int(max_height or 1080))
     fmt = f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+    # T4 NVDEC hardware-decodes H.264 (<=1080p) and VP9 (1440p/4K), avoiding CPU-heavy AV1
+    sort_spec = f"res:{h},vcodec:vp9" if h > 1080 else f"res:{h},vcodec:h264,ext:mp4"
     cmd = [
         "yt-dlp",
         "--no-playlist",
@@ -54,7 +56,7 @@ def build_ytdlp_command(
         "-f",
         fmt,
         "-S",
-        f"res:{h},vcodec:h264,ext:mp4",
+        sort_spec,
         "--merge-output-format",
         "mp4",
         "-o",
@@ -93,8 +95,12 @@ def compute_capped_maxrate_kbps(
         ceiling, floor = (1500 if is_sharp else 1000), 240
     elif max_height <= 1080:
         ceiling, floor = (2800 if is_sharp else 1800), 350
+    elif max_height <= 1440:
+        ceiling, floor = (4800 if is_sharp else 3600), 600
+    elif max_height <= 2160:
+        ceiling, floor = (9000 if is_sharp else 6500), 1000
     else:
-        ceiling, floor = (5500 if is_sharp else 3500), 600
+        ceiling, floor = (16000 if is_sharp else 12000), 2000
 
     if str(codec).lower() == "h264":
         ceiling = int(round(ceiling * 1.25))
@@ -162,7 +168,7 @@ def build_ffmpeg_command(
         cmd += ["-tag:v", "hvc1"]
 
     if use_nvenc:
-        nvenc_preset = "p4" if quality <= 24 else "p3"
+        nvenc_preset = "p4" if (quality <= 24 or max_height >= 1440) else "p3"
         cmd += [
             "-preset", nvenc_preset,
             "-spatial-aq", "1",
