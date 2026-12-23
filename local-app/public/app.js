@@ -1,13 +1,16 @@
 import { formatBytes, formatSpeed, formatEta, formatSavings } from './formatters.js';
 
-const PROGRESSIVE_EXTS = ['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi'];
+const VIDEO_EXTS = ['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.flv', '.wmv', '.ts', '.m3u8', '.mpd'];
 const MANIFEST_EXTS = ['.m3u8', '.mpd'];
+const WEBPAGE_EXTS = ['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.xhtml'];
+const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'vimeo.com', 'twitch.tv', 'tiktok.com', 'dailymotion.com', 'instagram.com', 'facebook.com', 'fb.watch', 'bilibili.com', 'rumble.com', 'kick.com', 'v.redd.it'];
 
 const state = {
   status: null,
   jobs: new Map(),
   filter: 'all',
   expandedSegments: new Set(),
+  userTouchedPreset: false,
 };
 
 const el = {
@@ -46,6 +49,7 @@ const el = {
   settingsForm: document.getElementById('settingsForm'),
   settingDownloadDir: document.getElementById('settingDownloadDir'),
   settingDefaultPreset: document.getElementById('settingDefaultPreset'),
+  settingDefaultFilePreset: document.getElementById('settingDefaultFilePreset'),
   settingNotebookUrl: document.getElementById('settingNotebookUrl'),
   settingConnections: document.getElementById('settingConnections'),
   connectionsVal: document.getElementById('connectionsVal'),
@@ -61,12 +65,33 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function getUrlExtension(pathname) {
+  const base = pathname.split('/').pop() || '';
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(dot).toLowerCase() : '';
+}
+
+function classifyUrlKindClient(rawUrl) {
+  try {
+    const u = new URL(rawUrl.trim());
+    const ext = getUrlExtension(u.pathname);
+    if (VIDEO_EXTS.includes(ext)) return 'video';
+    const host = u.hostname.toLowerCase();
+    if (VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) {
+      if (!ext || WEBPAGE_EXTS.includes(ext)) return 'video';
+    }
+    return 'file';
+  } catch {
+    return 'video';
+  }
+}
+
 function isUrlDirectEligible(rawUrl) {
   try {
     const u = new URL(rawUrl.trim());
-    const p = u.pathname.toLowerCase();
-    if (MANIFEST_EXTS.some((ext) => p.endsWith(ext))) return false;
-    return PROGRESSIVE_EXTS.some((ext) => p.endsWith(ext));
+    const ext = getUrlExtension(u.pathname);
+    if (!ext || MANIFEST_EXTS.includes(ext) || WEBPAGE_EXTS.includes(ext)) return false;
+    return /^\.[a-z0-9]{1,8}$/i.test(ext) && /[a-z]/i.test(ext);
   } catch {
     return false;
   }
@@ -126,11 +151,12 @@ function stageBadgeText(job) {
   switch (job.status) {
     case 'queued': return 'Queued on Colab';
     case 'fetching': return 'Colab Fetching';
-    case 'compressing': return 'GPU Compressing';
+    case 'compressing': return job.jobType === 'file' ? 'Zstd Compressing' : 'GPU Compressing';
     case 'downloading': {
       const segs = job.segments?.length || state.status?.config?.connections || 1;
       return segs > 1 ? `Downloading (${segs}x)` : 'Downloading';
     }
+    case 'unpacking': return 'Unpacking';
     case 'paused': return 'Paused';
     case 'completed': return 'Completed';
     case 'failed': return 'Failed';
@@ -143,7 +169,7 @@ function renderJobs() {
   const all = Array.from(state.jobs.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const filtered = all.filter((j) => {
     if (state.filter === 'active') {
-      return ['queued', 'fetching', 'compressing', 'downloading', 'paused'].includes(j.status);
+      return ['queued', 'fetching', 'compressing', 'downloading', 'unpacking', 'paused'].includes(j.status);
     }
     if (state.filter === 'completed') {
       return j.status === 'completed';
@@ -163,8 +189,8 @@ function renderJobs() {
   if (filtered.length === 0) {
     el.jobList.innerHTML = `
       <div class="empty-state">
-        <h3>Ready to shrink &amp; download videos</h3>
-        <p>Connect your Google Colab GPU notebook once, then grab videos from any website using the Chrome/Edge extension or the <strong>+ Add URL</strong> button.</p>
+        <h3>Ready to shrink &amp; download videos or any file</h3>
+        <p>Connect your Google Colab worker once, then grab videos or any file (.iso, .csv, .pdf, .exe, .tar) from any website using the Chrome/Edge extension or <strong>+ Add URL</strong>.</p>
         <div class="steps-grid">
           <div class="step-box">
             <strong>1. Start Colab Worker</strong>
@@ -198,6 +224,8 @@ function renderJobs() {
     let speedPart = '';
     if (job.status === 'downloading') {
       speedPart = `${formatSpeed(job.speedBps)} • ETA ${formatEta(job.etaSeconds)}`;
+    } else if (job.status === 'unpacking') {
+      speedPart = job.speedText || 'Unpacking Zstd...';
     } else if (job.status === 'fetching' || job.status === 'compressing') {
       speedPart = job.speedText ? `${job.speedText} • ETA ${formatEta(job.etaSeconds)}` : `${pct}%`;
     } else if (job.status === 'completed') {
@@ -279,7 +307,7 @@ function updateDirectModeAvailability() {
   if (eligible) {
     el.directModeRadio.disabled = false;
     el.directModeCard.classList.remove('disabled');
-    el.directModeHint.textContent = 'Fast multi-stream for direct MP4/MKV/WEBM';
+    el.directModeHint.textContent = 'Fast multi-stream for direct files (.mp4, .iso, .zip, .pdf)';
   } else {
     el.directModeRadio.disabled = true;
     el.directModeCard.classList.add('disabled');
@@ -287,6 +315,16 @@ function updateDirectModeAvailability() {
     const colabRadio = el.addUrlForm.querySelector('input[name="mode"][value="colab"]');
     if (colabRadio) colabRadio.checked = true;
     el.colabOptionsBlock.hidden = false;
+  }
+
+  if (raw && !state.userTouchedPreset) {
+    const kind = classifyUrlKindClient(raw);
+    const cfg = state.status?.config;
+    const autoPreset = kind === 'file'
+      ? (cfg?.defaultFilePreset || 'zstd_balanced')
+      : (cfg?.defaultPreset || '1080p_balanced');
+    el.presetSelect.value = autoPreset;
+    el.customPresetFields.hidden = el.presetSelect.value !== 'custom';
   }
 }
 
@@ -336,6 +374,7 @@ el.colabForm.addEventListener('submit', async (e) => {
 document.getElementById('openAddBtn').addEventListener('click', () => {
   el.addUrlError.hidden = true;
   el.addUrlForm.reset();
+  state.userTouchedPreset = false;
   if (state.status?.config?.defaultPreset) {
     el.presetSelect.value = state.status.config.defaultPreset;
   }
@@ -356,6 +395,7 @@ el.addUrlForm.querySelectorAll('input[name="mode"]').forEach((r) => {
 });
 
 el.presetSelect.addEventListener('change', () => {
+  state.userTouchedPreset = true;
   el.customPresetFields.hidden = el.presetSelect.value !== 'custom';
 });
 
@@ -409,6 +449,7 @@ document.getElementById('openSettingsBtn').addEventListener('click', () => {
   if (cfg) {
     el.settingDownloadDir.value = cfg.downloadDir || '';
     el.settingDefaultPreset.value = cfg.defaultPreset || '1080p_balanced';
+    el.settingDefaultFilePreset.value = cfg.defaultFilePreset || 'zstd_balanced';
     el.settingNotebookUrl.value = cfg.colabNotebookUrl || '';
     el.settingConnections.value = String(cfg.connections || 8);
     el.connectionsVal.textContent = String(cfg.connections || 8);
@@ -427,6 +468,7 @@ el.settingsForm.addEventListener('submit', async (e) => {
     const data = await api('PUT', '/api/settings', {
       downloadDir: el.settingDownloadDir.value.trim(),
       defaultPreset: el.settingDefaultPreset.value,
+      defaultFilePreset: el.settingDefaultFilePreset.value,
       colabNotebookUrl: el.settingNotebookUrl.value.trim(),
       connections: Number(el.settingConnections.value),
     });

@@ -25,6 +25,7 @@ export class Store {
     this.config = {
       downloadDir: path.join(os.homedir(), 'Downloads', 'ColabIDM'),
       defaultPreset: '1080p_balanced',
+      defaultFilePreset: 'zstd_balanced',
       connections: 8,
       connectionCode: '',
       colabNotebookUrl: '',
@@ -87,6 +88,13 @@ export class Store {
         throw new Error(`Invalid defaultPreset: ${patch.defaultPreset}`);
       }
       next.defaultPreset = patch.defaultPreset;
+    }
+    if (patch.defaultFilePreset !== undefined) {
+      const fp = PRESETS[patch.defaultFilePreset];
+      if (!fp || fp.job_type !== 'file') {
+        throw new Error(`Invalid defaultFilePreset: ${patch.defaultFilePreset}`);
+      }
+      next.defaultFilePreset = patch.defaultFilePreset;
     }
     if (patch.connections !== undefined) {
       next.connections = clampConnections(patch.connections);

@@ -324,6 +324,7 @@ button.pill:hover {
 .badge-fetching, .badge-queued { color: #93c5fd; border-color: rgba(59, 130, 246, 0.4); }
 .badge-compressing { color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
 .badge-downloading { color: #5eead4; border-color: rgba(20, 184, 166, 0.45); }
+.badge-unpacking { color: #c4b5fd; border-color: rgba(139, 92, 246, 0.45); }
 .badge-completed { color: #86efac; border-color: rgba(34, 197, 94, 0.45); }
 .badge-paused { color: #cbd5e1; }
 .badge-failed, .badge-cancelled { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
@@ -361,6 +362,10 @@ button.pill:hover {
 
 .progress-fill.stage-compressing {
   background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.progress-fill.stage-unpacking {
+  background: linear-gradient(90deg, #8b5cf6, #14b8a6);
 }
 
 .progress-fill.stage-completed {

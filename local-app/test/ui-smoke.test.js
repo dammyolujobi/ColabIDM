@@ -39,6 +39,10 @@ test('local server serves dashboard HTML, CSS, and JS assets with expected UI ho
     assert.match(html, /id="addUrlModal"/);
     assert.match(html, /id="settingsModal"/);
     assert.match(html, /id="jobList"/);
+    assert.match(html, /value="zstd_fast"/);
+    assert.match(html, /value="zstd_balanced"/);
+    assert.match(html, /value="zstd_ultra"/);
+    assert.match(html, /id="settingDefaultFilePreset"/);
 
     for (const [asset, mime] of [
       ['/styles.css', /text\/css/],
@@ -48,6 +52,11 @@ test('local server serves dashboard HTML, CSS, and JS assets with expected UI ho
       const res = await fetch(`${baseUrl}${asset}`);
       assert.equal(res.status, 200, `Expected 200 for ${asset}`);
       assert.match(res.headers.get('content-type'), mime);
+      if (asset === '/styles.css') {
+        const css = await res.text();
+        assert.match(css, /\.badge-unpacking/);
+        assert.match(css, /\.stage-unpacking/);
+      }
     }
   } finally {
     await app.stop();

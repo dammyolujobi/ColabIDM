@@ -9,10 +9,13 @@ import { SegmentedDownloader } from './downloader.js';
 import {
   PRESETS,
   resolvePreset,
+  classifyUrlKind,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
+  getUniqueFilePath,
 } from './presets.js';
+import { unpackZstdFile } from './unpacker.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -122,16 +125,17 @@ async function cleanupJobTempFiles(job) {
   await fs.rm(job.statePath, { force: true }).catch(() => {});
 }
 
-function deriveFilenameFromUrl(rawUrl, fallback = 'video.mp4') {
+function deriveFilenameFromUrl(rawUrl, fallbackExt = '.mp4') {
   try {
     const parsed = new URL(rawUrl);
     const base = path.posix.basename(parsed.pathname);
-    if (base && base !== '/' && base.includes('.')) {
-      return sanitizeFilename(decodeURIComponent(base));
+    if (base && base !== '/' && (base.includes('.') || fallbackExt === '')) {
+      return sanitizeFilename(decodeURIComponent(base), fallbackExt);
     }
-    return sanitizeFilename(parsed.hostname.replace(/^www\./, '') + '.mp4');
+    const hostBase = parsed.hostname.replace(/^www\./, '') || 'download';
+    return sanitizeFilename(hostBase, fallbackExt);
   } catch {
-    return sanitizeFilename(fallback);
+    return sanitizeFilename(fallbackExt === '.mp4' ? 'video.mp4' : 'download', fallbackExt);
   }
 }
 
@@ -246,7 +250,7 @@ export function createAppServer({
     broadcast('job_update', sanitizeJobForClient(updated));
   });
 
-  function runLocalDownload(job, { url, headers, resumeStatePath = null }) {
+  function runLocalDownload(job, { url, headers, resumeStatePath = null, downloadFilename = null }) {
     const run = (async () => {
       const cfg = store.getConfig();
       const downloadStart = resumeStatePath
@@ -255,7 +259,7 @@ export function createAppServer({
             id: job.id,
             url,
             destDir: cfg.downloadDir,
-            filename: job.filename,
+            filename: downloadFilename || job.filename,
             headers,
             connections: cfg.connections,
           });
@@ -263,9 +267,42 @@ export function createAppServer({
       try {
         const result = await downloadStart;
         transientCookies.delete(job.id);
-        const latest = store.getJob(job.id) || job;
-        const bytesSaved = latest.mode === 'colab' && latest.originalBytes > result.totalBytes
-          ? latest.originalBytes - result.totalBytes
+        let latest = store.getJob(job.id) || job;
+        const wireBytes = result.totalBytes;
+        let finalFilePath = result.filePath;
+        let unpackedBytes = wireBytes;
+
+        if (latest.compressedEncoding === 'zstd') {
+          latest = await saveAndBroadcastJob({
+            ...latest,
+            status: 'unpacking',
+            stageProgress: 0,
+            downloadedBytes: wireBytes,
+            outputBytes: wireBytes,
+            speedBps: 0,
+            speedText: 'Unpacking Zstd...',
+            etaSeconds: null,
+            statePath: null,
+            segments: [],
+            error: null,
+          });
+
+          const destPath = await getUniqueFilePath(cfg.downloadDir, latest.filename, null, '');
+          const unpacked = await unpackZstdFile(result.filePath, destPath, (pct) => {
+            const cur = store.getJob(job.id);
+            if (!cur || cur.status !== 'unpacking') return;
+            const upd = { ...cur, stageProgress: pct, speedText: 'Unpacking Zstd...' };
+            store.jobs.set(job.id, upd);
+            broadcast('job_update', sanitizeJobForClient(upd));
+          });
+          finalFilePath = unpacked.filePath;
+          unpackedBytes = unpacked.unpackedBytes;
+          latest = store.getJob(job.id) || latest;
+        }
+
+        const origRef = latest.originalBytes || (latest.compressedEncoding === 'zstd' ? unpackedBytes : 0);
+        const bytesSaved = latest.mode === 'colab' && origRef > wireBytes
+          ? origRef - wireBytes
           : 0;
 
         if (bytesSaved > 0) {
@@ -276,13 +313,16 @@ export function createAppServer({
           ...latest,
           status: 'completed',
           stageProgress: 100,
-          downloadedBytes: result.totalBytes,
-          outputBytes: result.totalBytes,
+          originalBytes: origRef || latest.originalBytes || 0,
+          downloadedBytes: wireBytes,
+          outputBytes: wireBytes,
+          unpackedBytes,
           bytesSaved,
           speedBps: 0,
+          speedText: '',
           etaSeconds: 0,
-          filePath: result.filePath,
-          filename: path.basename(result.filePath),
+          filePath: finalFilePath,
+          filename: path.basename(finalFilePath),
           statePath: null,
           segments: [],
           error: null,
@@ -340,6 +380,7 @@ export function createAppServer({
       const cookies = transientCookies.get(job.id) || null;
       const created = await colab.createJob({
         url: job.url,
+        job_type: job.jobType || (job.preset?.job_type === 'file' ? 'file' : 'video'),
         filename: job.filename,
         headers: job.headers || {},
         cookies,
@@ -419,13 +460,21 @@ export function createAppServer({
           }
 
           if (remote.status === 'ready') {
+            const jobType = remote.job_type === 'file' || current.jobType === 'file' ? 'file' : 'video';
+            const compressedEncoding = remote.compressed_encoding || null;
+            const fallbackExt = jobType === 'file' ? '' : '.mp4';
+            const cleanFilename = remote.filename
+              ? sanitizeFilename(remote.filename, fallbackExt)
+              : current.filename;
             const dlJob = await saveAndBroadcastJob({
               ...current,
+              jobType,
+              compressedEncoding,
               status: 'downloading',
               stageProgress: 0,
               originalBytes: remote.original_bytes || current.originalBytes || 0,
               outputBytes: remote.output_bytes || 0,
-              filename: remote.filename ? sanitizeFilename(remote.filename) : current.filename,
+              filename: cleanFilename,
               drivePath: remote.drive_path || null,
               speedText: '',
               error: null,
@@ -434,13 +483,18 @@ export function createAppServer({
             const dlHeaders = remote.download_headers && typeof remote.download_headers === 'object'
               ? remote.download_headers
               : colab.getAuthHeaders();
+            const downloadFilename = compressedEncoding === 'zstd'
+              ? `${cleanFilename}.zst`
+              : cleanFilename;
             runLocalDownload(dlJob, {
               url: dlUrl,
               headers: dlHeaders,
+              downloadFilename,
             });
             continue;
           }
 
+          const pollFallbackExt = (remote.job_type === 'file' || current.jobType === 'file') ? '' : '.mp4';
           await saveAndBroadcastJob({
             ...current,
             status: remote.status || current.status,
@@ -449,7 +503,7 @@ export function createAppServer({
             etaSeconds: remote.eta_seconds ?? null,
             originalBytes: remote.original_bytes || current.originalBytes || 0,
             outputBytes: remote.output_bytes || current.outputBytes || 0,
-            filename: remote.filename ? sanitizeFilename(remote.filename) : current.filename,
+            filename: remote.filename ? sanitizeFilename(remote.filename, pollFallbackExt) : current.filename,
           });
         } catch (err) {
           const current = store.getJob(job.id);
@@ -670,23 +724,27 @@ export function createAppServer({
 
         const mode = body.mode === 'direct' ? 'direct' : 'colab';
         const contentType = String(body.contentType || '');
+        const urlKind = classifyUrlKind(rawUrl, contentType);
 
         if (mode === 'direct' && !isDirectDownloadableUrl(rawUrl, contentType)) {
           sendJson(res, 400, {
-            error: 'Direct Download only supports progressive video files (.mp4, .mkv, .webm, .mov). HLS/DASH streams and webpages must use Colab compression.',
+            error: 'Direct Download only supports direct file links (e.g. .mp4, .iso, .zip, .pdf). HLS/DASH streams and webpages must use Colab compression.',
           }, corsOrigin);
           return;
         }
 
         let preset = null;
+        let jobType = urlKind;
         if (mode === 'colab') {
           if (!colab.isConfigured()) {
             sendJson(res, 503, { error: 'Colab is not connected. Paste your Colab Connection Code first.' }, corsOrigin);
             return;
           }
           try {
-            const presetId = body.presetId || store.getConfig().defaultPreset;
+            const cfg = store.getConfig();
+            const presetId = body.presetId || (urlKind === 'file' ? (cfg.defaultFilePreset || 'zstd_balanced') : cfg.defaultPreset);
             preset = resolvePreset(presetId, body.customPreset || null);
+            jobType = preset.job_type === 'file' ? 'file' : 'video';
           } catch (err) {
             sendJson(res, 400, { error: err.message }, corsOrigin);
             return;
@@ -694,9 +752,10 @@ export function createAppServer({
         }
 
         const id = crypto.randomUUID().slice(0, 12);
+        const fallbackExt = jobType === 'file' ? '' : '.mp4';
         const filename = body.filename
-          ? sanitizeFilename(body.filename)
-          : deriveFilenameFromUrl(rawUrl);
+          ? sanitizeFilename(body.filename, fallbackExt)
+          : deriveFilenameFromUrl(rawUrl, fallbackExt);
 
         const rawCookies = typeof body.cookies === 'string' && body.cookies.trim() ? body.cookies : null;
         if (rawCookies) {
@@ -709,6 +768,8 @@ export function createAppServer({
           domain: parsedUrl.hostname.replace(/^www\./, ''),
           filename,
           mode,
+          jobType,
+          compressedEncoding: null,
           preset,
           saveToDrive: Boolean(body.saveToDrive && colabStatus.drive_mounted),
           headers: body.headers && typeof body.headers === 'object' ? body.headers : {},
@@ -939,6 +1000,12 @@ export function createAppServer({
           ...job,
           status: job.statePath ? 'paused' : 'failed',
           error: job.statePath ? null : 'Interrupted by app shutdown — click Retry',
+        });
+      } else if (job.status === 'unpacking') {
+        await store.upsertJob({
+          ...job,
+          status: 'failed',
+          error: 'Interrupted while unpacking — click Retry',
         });
       } else if (job.mode === 'colab' && COLAB_ACTIVE_STATUSES.has(job.status) && job.colabJobId) {
         hasActiveColab = true;

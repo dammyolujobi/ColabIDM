@@ -31,19 +31,38 @@
       <label class="field">
         <span>Compression Preset</span>
         <select id="presetSelect">
-          <option value="4k_compressed">4K Compressed (2160p • H.265)</option>
-          <option value="1440p_compressed">1440p 2K Compressed (H.265)</option>
-          <option value="1080p_sharp">1080p Sharp (High Quality)</option>
-          <option value="1080p_balanced">1080p Balanced (H.265)</option>
-          <option value="720p_data_saver">720p Data Saver (H.265)</option>
-          <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
-          <option value="1080p_compatible">1080p Compatible (H.264)</option>
+          <optgroup label="Video Compression (GPU)">
+            <option value="4k_compressed">4K Compressed (2160p • H.265)</option>
+            <option value="1440p_compressed">1440p 2K Compressed (H.265)</option>
+            <option value="1080p_sharp">1080p Sharp (High Quality)</option>
+            <option value="1080p_balanced">1080p Balanced (H.265)</option>
+            <option value="720p_data_saver">720p Data Saver (H.265)</option>
+            <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
+            <option value="1080p_compatible">1080p Compatible (H.264)</option>
+          </optgroup>
+          <optgroup label="Any File — Lossless Auto-Unpack (Zstd)">
+            <option value="zstd_fast">Zstd Fast (Lossless • Level 6)</option>
+            <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12)</option>
+            <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19)</option>
+          </optgroup>
         </select>
       </label>
       <label class="field">
         <span>Filename (optional)</span>
         <input id="filenameInput" type="text" placeholder="Auto from page title" />
       </label>
+      <div class="intercept-row">
+        <label class="intercept-toggle">
+          <input id="interceptToggle" type="checkbox" checked />
+          <span>Catch browser downloads</span>
+        </label>
+        <select id="interceptMinSelect" aria-label="Minimum size to intercept">
+          <option value="0">All sizes</option>
+          <option value="10485760">≥ 10 MB</option>
+          <option value="20971520" selected>≥ 20 MB</option>
+          <option value="52428800">≥ 50 MB</option>
+        </select>
+      </div>
     </div>
 
     <button id="capturePageBtn" class="btn btn-primary btn-full" type="button">

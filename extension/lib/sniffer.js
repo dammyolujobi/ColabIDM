@@ -133,3 +133,39 @@ export function upsertTabMedia(list = [], item) {
 
   return copy.slice(0, MAX_ITEMS_PER_TAB);
 }
+
+export function shouldInterceptBrowserDownload({
+  url,
+  totalBytes = -1,
+  enabled = true,
+  minBytes = 20 * 1024 * 1024,
+} = {}) {
+  if (!enabled || typeof url !== 'string' || !url.trim()) {
+    return false;
+  }
+  let parsed;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') {
+    return false;
+  }
+  if ((host === 'googleapis.com' || host.endsWith('.googleapis.com')) && parsed.pathname.includes('/drive/v3/files')) {
+    return false;
+  }
+
+  const threshold = Math.max(0, Number(minBytes) || 0);
+  if (threshold > 0) {
+    const size = Number(totalBytes);
+    if (!Number.isFinite(size) || size < threshold) {
+      return false;
+    }
+  }
+  return true;
+}

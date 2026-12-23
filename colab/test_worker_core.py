@@ -270,6 +270,62 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("NGROK_DOMAIN", all_source)
         self.assertIn("COLABIDM_TOKEN", all_source)
         self.assertIn("userdata", all_source)
+        # Universal file compression pipeline (zstd + aria2c + 5% savings guard)
+        self.assertIn('"zstd"', all_source)
+        self.assertIn("build_aria2c_file_command", all_source)
+        self.assertIn("build_zstd_command", all_source)
+        self.assertIn("should_keep_zstd", all_source)
+        self.assertIn("compressed_encoding", all_source)
+        self.assertIn('"curl"', all_source)
+
+    def test_build_aria2c_file_command(self):
+        cmd = worker_core.build_aria2c_file_command(
+            "https://releases.ubuntu.com/24.04/ubuntu.iso",
+            "/tmp/job",
+            "ubuntu.iso",
+            headers={"referer": "https://releases.ubuntu.com/", "user_agent": "Mozilla/5.0"},
+            cookies_path="/tmp/job/cookies.txt",
+        )
+        self.assertEqual(cmd[0], "aria2c")
+        self.assertIn("-x", cmd)
+        self.assertIn("16", cmd)
+        self.assertIn("-s", cmd)
+        self.assertIn("-k", cmd)
+        self.assertIn("1M", cmd)
+        self.assertIn("--file-allocation=none", cmd)
+        self.assertIn("--summary-interval=1", cmd)
+        self.assertIn("-d", cmd)
+        self.assertIn("/tmp/job", cmd)
+        self.assertIn("-o", cmd)
+        self.assertIn("ubuntu.iso", cmd)
+        self.assertIn("--referer=https://releases.ubuntu.com/", cmd)
+        self.assertIn("--user-agent=Mozilla/5.0", cmd)
+        self.assertIn("--load-cookies=/tmp/job/cookies.txt", cmd)
+        self.assertEqual(cmd[-1], "https://releases.ubuntu.com/24.04/ubuntu.iso")
+
+    def test_build_zstd_command_clamps_level_and_omits_long_31(self):
+        cmd = worker_core.build_zstd_command("/tmp/a.iso", "/tmp/a.iso.zst", level=12)
+        self.assertEqual(cmd, ["zstd", "-12", "-T0", "-f", "/tmp/a.iso", "-o", "/tmp/a.iso.zst"])
+        ultra = worker_core.build_zstd_command("/tmp/a.iso", "/tmp/a.iso.zst", level=99)
+        self.assertIn("-19", ultra)
+        self.assertFalse(any("--long" in arg for arg in ultra))
+        low = worker_core.build_zstd_command("/tmp/a.iso", "/tmp/a.iso.zst", level=0)
+        self.assertIn("-1", low)
+
+    def test_should_keep_zstd_five_percent_guard(self):
+        self.assertTrue(worker_core.should_keep_zstd(100_000, 94_000))
+        self.assertTrue(worker_core.should_keep_zstd(100_000, 95_000))
+        self.assertFalse(worker_core.should_keep_zstd(100_000, 96_000))
+        self.assertFalse(worker_core.should_keep_zstd(100_000, 101_000))
+        self.assertFalse(worker_core.should_keep_zstd(0, 0))
+        self.assertFalse(worker_core.should_keep_zstd(100_000, 0))
+
+    def test_build_content_disposition_preserves_general_extensions(self):
+        iso_hdr = worker_core.build_content_disposition("ubuntu-24.04.iso")
+        self.assertIn('filename="ubuntu-24.04.iso"', iso_hdr)
+        self.assertNotIn(".mp4", iso_hdr)
+        zst_hdr = worker_core.build_content_disposition("report.pdf.zst")
+        self.assertIn('filename="report.pdf.zst"', zst_hdr)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1

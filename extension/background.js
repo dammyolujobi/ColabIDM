@@ -3,12 +3,41 @@ import {
   formatNetscapeCookies,
   mergeChromeCookies,
   parseTotalBytesFromHeaders,
+  shouldInterceptBrowserDownload,
   upsertTabMedia,
 } from './lib/sniffer.js';
 
 const LOCAL_APP_URL = 'http://127.0.0.1:8765';
+const DEFAULT_INTERCEPT_ENABLED = true;
+const DEFAULT_INTERCEPT_MIN_BYTES = 20 * 1024 * 1024;
 const pendingHeaders = new Map();
 const tabWriteChains = new Map();
+
+async function getInterceptSettings() {
+  try {
+    const res = await chrome.storage.local.get(['interceptEnabled', 'interceptMinBytes']);
+    return {
+      enabled: res.interceptEnabled === undefined ? DEFAULT_INTERCEPT_ENABLED : Boolean(res.interceptEnabled),
+      minBytes: res.interceptMinBytes === undefined ? DEFAULT_INTERCEPT_MIN_BYTES : Math.max(0, Number(res.interceptMinBytes) || 0),
+    };
+  } catch {
+    return { enabled: DEFAULT_INTERCEPT_ENABLED, minBytes: DEFAULT_INTERCEPT_MIN_BYTES };
+  }
+}
+
+async function fetchLocalStatusQuick(timeoutMs = 2000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${LOCAL_APP_URL}/api/status`, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function enqueueTabUpdate(tabId, fn) {
   const prev = tabWriteChains.get(tabId) || Promise.resolve();
@@ -172,11 +201,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'colabidm-capture') return;
   const targetUrl = info.srcUrl || info.linkUrl || info.pageUrl || tab?.url;
   if (!targetUrl) return;
+  const isLinkOrMedia = Boolean(info.linkUrl || info.srcUrl);
 
   try {
     const job = await sendCaptureToLocalApp({
       url: targetUrl,
-      filename: tab?.title ? `${tab.title}.mp4` : undefined,
+      filename: !isLinkOrMedia && tab?.title ? `${tab.title}.mp4` : undefined,
       mode: 'colab',
       headers: { referer: tab?.url || '' },
       cookieUrl: tab?.url || targetUrl,
@@ -189,6 +219,47 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     );
   }
 });
+
+if (chrome.downloads?.onCreated) {
+  chrome.downloads.onCreated.addListener(async (item) => {
+    if (!item || item.byExtensionId === chrome.runtime.id) return;
+    const targetUrl = item.finalUrl || item.url;
+    const { enabled, minBytes } = await getInterceptSettings();
+    if (!shouldInterceptBrowserDownload({ url: targetUrl, totalBytes: item.totalBytes, enabled, minBytes })) {
+      return;
+    }
+
+    // Fail open: never cancel the browser download if local ColabIDM is offline
+    const status = await fetchLocalStatusQuick(2000);
+    if (!status?.app?.running) {
+      return;
+    }
+
+    const mode = status.colab?.connected ? 'colab' : 'direct';
+    const rawName = item.filename ? item.filename.split(/[/\\]/).pop() : '';
+
+    try {
+      const job = await sendCaptureToLocalApp({
+        url: targetUrl,
+        filename: rawName || undefined,
+        mode,
+        headers: { referer: item.referrer || '' },
+        contentType: item.mime || '',
+        cookieUrl: item.referrer || targetUrl,
+      });
+      await chrome.downloads.cancel(item.id).catch(() => {});
+      await chrome.downloads.erase({ id: item.id }).catch(() => {});
+      notify(
+        'ColabIDM — Download Intercepted',
+        mode === 'colab'
+          ? `Compressing & downloading "${job.filename}" via Colab`
+          : `Accelerating "${job.filename}" (Direct multi-stream)`,
+      );
+    } catch {
+      // Fail open: keep Chrome's normal download running if capture failed
+    }
+  });
+}
 
 chrome.commands.onCommand.addListener(async (command) => {
   if (command !== 'capture-current-page') return;

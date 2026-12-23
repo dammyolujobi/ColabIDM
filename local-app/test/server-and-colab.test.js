@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import zlib from 'node:zlib';
 import { createAppServer } from '../src/server.js';
 
 function createMockColabServer(token = 'colabSecret_123') {
@@ -837,6 +838,146 @@ test('Auto-reconnect restores Colab connection automatically and Retry All Faile
   } finally {
     await app.stop();
     await colab.close();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Universal file job auto-selects zstd_balanced, auto-unpacks .zst to exact original bytes, deletes .zst, and handles smart-skip', async () => {
+  const originalCsv = Buffer.from('id,region,amount,notes\n1001,US-East,4299.50,ColabIDM-lossless-universal\n'.repeat(16000));
+  const zstPayload = zlib.zstdCompressSync(originalCsv);
+  assert.ok(zstPayload.length < originalCsv.length * 0.2);
+
+  const raw7z = Buffer.from('7z\xbc\xaf\x27\x1c-already-compressed-randomish-bytes-9876543210');
+  const receivedCreatePayloads = [];
+  const deletedRemoteIds = [];
+  let jobCounter = 0;
+
+  const colabSrv = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer tok_zstd') {
+      res.writeHead(401); res.end(); return;
+    }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', gpu: 'Tesla T4', nvenc: true, drive_mounted: false, free_disk_bytes: 1e10, active_jobs: 0 }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/jobs') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      receivedCreatePayloads.push(body);
+      const id = `zf_${++jobCounter}`;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id, status: 'queued' }));
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/zf_1') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'zf_1',
+        job_type: 'file',
+        compressed_encoding: 'zstd',
+        status: 'ready',
+        stage_progress: 100,
+        original_bytes: originalCsv.length,
+        output_bytes: zstPayload.length,
+        filename: 'sales-2026.csv',
+      }));
+      return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname === '/api/jobs/zf_1/download') {
+      const hdrs = { 'Content-Type': 'application/zstd', 'Accept-Ranges': 'bytes', 'Content-Length': String(zstPayload.length) };
+      res.writeHead(200, hdrs);
+      res.end(req.method === 'HEAD' ? undefined : zstPayload);
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/zf_2') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'zf_2',
+        job_type: 'file',
+        compressed_encoding: null,
+        status: 'ready',
+        stage_progress: 100,
+        original_bytes: raw7z.length,
+        output_bytes: raw7z.length,
+        filename: 'pack.7z',
+      }));
+      return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname === '/api/jobs/zf_2/download') {
+      const hdrs = { 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Length': String(raw7z.length) };
+      res.writeHead(200, hdrs);
+      res.end(req.method === 'HEAD' ? undefined : raw7z);
+      return;
+    }
+    const dm = /^\/api\/jobs\/([^/]+)$/.exec(u.pathname);
+    if (dm && req.method === 'DELETE') {
+      deletedRemoteIds.push(dm[1]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ deleted: true }));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => colabSrv.listen(0, '127.0.0.1', r));
+  const colabPort = colabSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-univ-'));
+  const dlDir = path.join(tmp, 'downloads');
+  const app = createAppServer({ dataDir: path.join(tmp, 'data'), publicDir: tmp, port: 0, pollIntervalMs: 25 });
+  const { baseUrl } = await app.start();
+
+  try {
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir, connections: 4 }),
+    });
+    await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${colabPort}#tok_zstd` }),
+    });
+
+    // 1. Capture general file URL WITHOUT presetId -> must auto-pick zstd_balanced & unpack .zst
+    const cap1 = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/exports/sales-2026.csv', mode: 'colab' }),
+    });
+    assert.equal(cap1.status, 201);
+    const { job: job1 } = await cap1.json();
+    assert.equal(job1.preset.id, 'zstd_balanced');
+    assert.equal(job1.filename, 'sales-2026.csv');
+
+    const done1 = await waitForJob(baseUrl, job1.id, (j) => j.status === 'completed');
+    assert.equal(receivedCreatePayloads[0].job_type, 'file');
+    assert.equal(path.basename(done1.filePath), 'sales-2026.csv');
+    const restored = await fs.readFile(done1.filePath);
+    assert.equal(restored.equals(originalCsv), true, 'Unpacked CSV must match original bytes bit-for-bit');
+    assert.equal(done1.bytesSaved, originalCsv.length - zstPayload.length);
+    const filesInDir1 = await fs.readdir(dlDir);
+    assert.equal(filesInDir1.some((f) => f.endsWith('.zst')), false, 'Temp .zst must be deleted after unpacking');
+
+    // 2. Capture already-compressed file (Colab smart-skips -> compressed_encoding: null)
+    const cap2 = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/pack.7z', mode: 'colab' }),
+    });
+    assert.equal(cap2.status, 201);
+    const { job: job2 } = await cap2.json();
+    const done2 = await waitForJob(baseUrl, job2.id, (j) => j.status === 'completed');
+    assert.equal(path.basename(done2.filePath), 'pack.7z');
+    assert.equal((await fs.readFile(done2.filePath)).equals(raw7z), true);
+
+    const statusJson = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(statusJson.config.totalBytesSaved, originalCsv.length - zstPayload.length);
+  } finally {
+    await app.stop();
+    await new Promise((r) => colabSrv.close(r));
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

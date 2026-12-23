@@ -65,12 +65,32 @@ export const PRESETS = Object.freeze({
     audio_bitrate: '96k',
     target_mb: null,
   }),
+  'zstd_fast': Object.freeze({
+    id: 'zstd_fast',
+    label: 'Zstd Fast (Lossless • Level 6)',
+    job_type: 'file',
+    level: 6,
+  }),
+  'zstd_balanced': Object.freeze({
+    id: 'zstd_balanced',
+    label: 'Zstd Balanced (Lossless • Level 12)',
+    job_type: 'file',
+    level: 12,
+  }),
+  'zstd_ultra': Object.freeze({
+    id: 'zstd_ultra',
+    label: 'Zstd Ultra (Lossless • Level 19)',
+    job_type: 'file',
+    level: 19,
+  }),
 });
 
 const ALLOWED_CODECS = new Set(['h265', 'h264']);
 const ALLOWED_AUDIO_BITRATES = new Set(['64k', '96k', '128k', '192k']);
 const PROGRESSIVE_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi']);
-const PRESERVED_FILE_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.mp3', '.m4a', '.aac', '.wav', '.flac', '.ts', '.zip', '.gz', '.zst']);
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.flv', '.wmv', '.ts', '.m3u8', '.mpd']);
+const COMPOUND_EXTS = ['.tar.gz', '.tar.xz', '.tar.bz2', '.tar.zst', '.tar.lz4'];
+const WEBPAGE_EXTS = new Set(['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.xhtml']);
 const MANIFEST_EXTS = new Set(['.m3u8', '.mpd']);
 const MANIFEST_MIME_SUBSTRINGS = [
   'mpegurl',
@@ -78,7 +98,61 @@ const MANIFEST_MIME_SUBSTRINGS = [
   'application/vnd.apple.mpegurl',
   'application/x-mpegurl',
 ];
+const VIDEO_HOST_SUFFIXES = [
+  'youtube.com',
+  'youtu.be',
+  'x.com',
+  'twitter.com',
+  'vimeo.com',
+  'twitch.tv',
+  'tiktok.com',
+  'dailymotion.com',
+  'instagram.com',
+  'facebook.com',
+  'fb.watch',
+  'bilibili.com',
+  'rumble.com',
+  'kick.com',
+  'v.redd.it',
+];
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function matchesHostSuffix(hostname, suffix) {
+  const host = String(hostname || '').toLowerCase();
+  return host === suffix || host.endsWith(`.${suffix}`);
+}
+
+function isValidFileExtension(ext) {
+  return /^\.[a-z0-9]{1,8}$/i.test(ext) && /[a-z]/i.test(ext);
+}
+
+export function classifyUrlKind(url, contentType = '') {
+  const mime = String(contentType || '').toLowerCase().split(';')[0].trim();
+  if (mime) {
+    if (mime.startsWith('video/') || MANIFEST_MIME_SUBSTRINGS.some((m) => mime.includes(m))) {
+      return 'video';
+    }
+  }
+  if (typeof url !== 'string' || !url.trim()) {
+    return 'file';
+  }
+  let parsed;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return 'file';
+  }
+  const ext = path.posix.extname(parsed.pathname).toLowerCase();
+  if (VIDEO_EXTS.has(ext)) {
+    return 'video';
+  }
+  if (VIDEO_HOST_SUFFIXES.some((s) => matchesHostSuffix(parsed.hostname, s))) {
+    if (!ext || WEBPAGE_EXTS.has(ext) || !isValidFileExtension(ext)) {
+      return 'video';
+    }
+  }
+  return 'file';
+}
 
 export function resolvePreset(presetId = '1080p_balanced', customOverrides = null) {
   if (presetId === 'custom') {
@@ -147,20 +221,31 @@ export function isDirectDownloadableUrl(url, contentType = '') {
     if (MANIFEST_MIME_SUBSTRINGS.some((m) => mime.includes(m))) {
       return false;
     }
-    if (mime.startsWith('text/html')) {
+    if (mime.startsWith('text/html') || mime === 'application/xhtml+xml') {
       return false;
     }
   }
 
   const ext = path.posix.extname(parsed.pathname).toLowerCase();
-  if (MANIFEST_EXTS.has(ext)) {
+  if (MANIFEST_EXTS.has(ext) || WEBPAGE_EXTS.has(ext)) {
     return false;
   }
   if (PROGRESSIVE_EXTS.has(ext)) {
     return true;
   }
+  if (isValidFileExtension(ext)) {
+    return true;
+  }
 
-  if (mime && (mime.startsWith('video/') || mime === 'application/octet-stream')) {
+  if (
+    mime &&
+    (mime.startsWith('video/') ||
+      mime.startsWith('audio/') ||
+      mime.startsWith('image/') ||
+      mime.startsWith('application/') ||
+      mime === 'text/csv' ||
+      mime === 'text/plain')
+  ) {
     return true;
   }
 
@@ -205,10 +290,15 @@ export function parseConnectionCode(code) {
 }
 
 export function sanitizeFilename(rawName, fallbackExt = '.mp4') {
-  const safeFallbackExt = fallbackExt.startsWith('.') ? fallbackExt : `.${fallbackExt}`;
+  const safeFallbackExt = !fallbackExt
+    ? ''
+    : fallbackExt.startsWith('.')
+      ? fallbackExt
+      : `.${fallbackExt}`;
+  const defaultStem = safeFallbackExt === '.mp4' ? 'video' : 'download';
   let name = String(rawName || '').trim();
   if (!name) {
-    name = `video${safeFallbackExt}`;
+    name = `${defaultStem}${safeFallbackExt}`;
   }
 
   // Strip directory components if any were passed
@@ -219,16 +309,25 @@ export function sanitizeFilename(rawName, fallbackExt = '.mp4') {
   name = name.replace(/[. ]+$/g, '').trim();
 
   if (!name) {
-    name = `video${safeFallbackExt}`;
+    name = `${defaultStem}${safeFallbackExt}`;
   }
 
-  const parsed = path.posix.parse(name);
-  let stem = parsed.name || 'video';
-  let ext = parsed.ext;
+  const lowerName = name.toLowerCase();
+  const compoundExt = COMPOUND_EXTS.find((ce) => lowerName.endsWith(ce) && name.length > ce.length);
 
-  if (!ext || !PRESERVED_FILE_EXTS.has(ext.toLowerCase())) {
-    stem = name;
-    ext = safeFallbackExt;
+  let stem;
+  let ext;
+  if (compoundExt) {
+    ext = name.slice(name.length - compoundExt.length);
+    stem = name.slice(0, name.length - compoundExt.length) || defaultStem;
+  } else {
+    const parsed = path.posix.parse(name);
+    stem = parsed.name || defaultStem;
+    ext = parsed.ext;
+    if (!ext || !isValidFileExtension(ext)) {
+      stem = name;
+      ext = safeFallbackExt;
+    }
   }
 
   const firstSegment = stem.split('.')[0];
@@ -239,7 +338,7 @@ export function sanitizeFilename(rawName, fallbackExt = '.mp4') {
   const maxLen = 160;
   const maxStemLen = Math.max(1, maxLen - ext.length);
   if (stem.length > maxStemLen) {
-    stem = stem.slice(0, maxStemLen).replace(/[. ]+$/g, '') || 'video';
+    stem = stem.slice(0, maxStemLen).replace(/[. ]+$/g, '') || defaultStem;
   }
 
   return `${stem}${ext}`;
@@ -254,10 +353,14 @@ async function pathExists(p) {
   }
 }
 
-export async function getUniqueFilePath(dir, filename, reservedPaths = null) {
+export async function getUniqueFilePath(dir, filename, reservedPaths = null, fallbackExt = '.mp4') {
   await fs.mkdir(dir, { recursive: true });
-  const clean = sanitizeFilename(filename);
-  const parsed = path.parse(clean);
+  const clean = sanitizeFilename(filename, fallbackExt);
+  const lowerClean = clean.toLowerCase();
+  const compoundExt = COMPOUND_EXTS.find((ce) => lowerClean.endsWith(ce) && clean.length > ce.length);
+  const baseExt = compoundExt ? clean.slice(clean.length - compoundExt.length) : path.parse(clean).ext;
+  const baseStem = compoundExt ? clean.slice(0, clean.length - compoundExt.length) : path.parse(clean).name;
+
   let candidate = path.join(dir, clean);
   let counter = 1;
 
@@ -267,12 +370,13 @@ export async function getUniqueFilePath(dir, filename, reservedPaths = null) {
       (reservedPaths && reservedPaths.has(lower)) ||
       (await pathExists(candidate)) ||
       (await pathExists(`${candidate}.part`)) ||
-      (await pathExists(`${candidate}.colabidm.json`));
+      (await pathExists(`${candidate}.colabidm.json`)) ||
+      (await pathExists(`${candidate}.unpacking`));
 
     if (!taken) {
       return candidate;
     }
-    candidate = path.join(dir, `${parsed.name} (${counter})${parsed.ext}`);
+    candidate = path.join(dir, `${baseStem} (${counter})${baseExt}`);
     counter += 1;
   }
 }

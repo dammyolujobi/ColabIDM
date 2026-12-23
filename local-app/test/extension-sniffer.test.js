@@ -8,6 +8,7 @@ import {
   formatNetscapeCookies,
   mergeChromeCookies,
   parseTotalBytesFromHeaders,
+  shouldInterceptBrowserDownload,
   upsertTabMedia,
 } from '../../extension/lib/sniffer.js';
 
@@ -137,4 +138,64 @@ test('Finding #12: Content-Range sizing, cookie merging, extraHeaders, and Direc
 
   const manifest = JSON.parse(await fs.readFile(path.join(extDir, 'manifest.json'), 'utf8'));
   assert.ok(manifest.commands?.['capture-current-page']?.suggested_key);
+});
+
+test('shouldInterceptBrowserDownload enforces scheme/host exclusions, toggle, and size threshold', () => {
+  const MB = 1024 * 1024;
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://releases.ubuntu.com/ubuntu.iso', totalBytes: 25 * MB, enabled: true, minBytes: 20 * MB }),
+    true,
+  );
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://releases.ubuntu.com/ubuntu.iso', totalBytes: 25 * MB, enabled: false, minBytes: 20 * MB }),
+    false,
+  );
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://example.com/small.pdf', totalBytes: 5 * MB, enabled: true, minBytes: 20 * MB }),
+    false,
+  );
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://example.com/small.pdf', totalBytes: 5 * MB, enabled: true, minBytes: 0 }),
+    true,
+  );
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://example.com/unknown-size.bin', totalBytes: -1, enabled: true, minBytes: 20 * MB }),
+    false,
+  );
+  assert.equal(
+    shouldInterceptBrowserDownload({ url: 'https://example.com/unknown-size.bin', totalBytes: -1, enabled: true, minBytes: 0 }),
+    true,
+  );
+  for (const skipUrl of [
+    'blob:https://example.com/1234',
+    'data:application/octet-stream;base64,AAAA',
+    'file:///C:/Users/test.iso',
+    'chrome-extension://abcdef/file.zip',
+    'http://127.0.0.1:8765/api/jobs/1/download',
+    'http://localhost:8000/file.zip',
+    'https://www.googleapis.com/drive/v3/files/abc123?alt=media',
+  ]) {
+    assert.equal(
+      shouldInterceptBrowserDownload({ url: skipUrl, totalBytes: 100 * MB, enabled: true, minBytes: 0 }),
+      false,
+      `Expected skip for ${skipUrl}`,
+    );
+  }
+});
+
+test('extension manifest, background, and popup wire downloads interception and zstd presets', async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(extDir, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.permissions.includes('downloads'), 'manifest must include downloads permission');
+
+  const bgSrc = await fs.readFile(path.join(extDir, 'background.js'), 'utf8');
+  assert.match(bgSrc, /chrome\.downloads\.onCreated/);
+  assert.match(bgSrc, /shouldInterceptBrowserDownload/);
+  assert.match(bgSrc, /\/api\/status/);
+
+  const popupHtml = await fs.readFile(path.join(extDir, 'popup.html'), 'utf8');
+  assert.match(popupHtml, /id="interceptToggle"/);
+  assert.match(popupHtml, /id="interceptMinSelect"/);
+  assert.match(popupHtml, /value="zstd_fast"/);
+  assert.match(popupHtml, /value="zstd_balanced"/);
+  assert.match(popupHtml, /value="zstd_ultra"/);
 });

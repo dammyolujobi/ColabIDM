@@ -37,6 +37,52 @@ def compute_target_video_bitrate_kbps(
     return max(200, video_kbps)
 
 
+def build_aria2c_file_command(
+    url: str,
+    out_dir: str,
+    out_name: str,
+    headers: Optional[Dict[str, str]] = None,
+    cookies_path: Optional[str] = None,
+) -> List[str]:
+    cmd = [
+        "aria2c",
+        "-x",
+        "16",
+        "-s",
+        "16",
+        "-k",
+        "1M",
+        "--file-allocation=none",
+        "--summary-interval=1",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "-d",
+        str(out_dir),
+        "-o",
+        str(out_name),
+    ]
+    hdrs = headers or {}
+    if hdrs.get("referer"):
+        cmd.append(f"--referer={hdrs['referer']}")
+    if hdrs.get("user_agent"):
+        cmd.append(f"--user-agent={hdrs['user_agent']}")
+    if cookies_path:
+        cmd.append(f"--load-cookies={cookies_path}")
+    cmd.append(url)
+    return cmd
+
+
+def build_zstd_command(input_path: str, output_path: str, level: int = 12) -> List[str]:
+    lvl = max(1, min(19, 12 if level is None else int(level)))
+    return ["zstd", f"-{lvl}", "-T0", "-f", str(input_path), "-o", str(output_path)]
+
+
+def should_keep_zstd(orig_bytes: int, zst_bytes: int, min_savings_ratio: float = 0.05) -> bool:
+    if not orig_bytes or orig_bytes <= 0 or not zst_bytes or zst_bytes <= 0:
+        return False
+    return zst_bytes <= orig_bytes * (1.0 - float(min_savings_ratio))
+
+
 def build_ytdlp_command(
     url: str,
     output_template: str,
@@ -305,12 +351,10 @@ def format_connection_code(tunnel_url: str, token: str) -> str:
 
 
 def build_content_disposition(filename: str) -> str:
-    cleaned = re.sub(r'[\r\n\x00-\x1f"]', "_", str(filename or "video.mp4")).strip() or "video.mp4"
+    cleaned = re.sub(r'[\r\n\x00-\x1f"]', "_", str(filename or "download.bin")).strip() or "download.bin"
     ascii_fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '\\"' else "_" for ch in cleaned).strip(" .")
     if not ascii_fallback:
-        ascii_fallback = "video.mp4"
-    elif not ascii_fallback.lower().endswith(".mp4"):
-        ascii_fallback = f"{ascii_fallback}.mp4"
+        ascii_fallback = "download.bin"
     utf8_encoded = urllib.parse.quote(cleaned, safe="")
     return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
 

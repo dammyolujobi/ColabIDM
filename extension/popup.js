@@ -8,6 +8,8 @@ const el = {
   offlineNotice: document.getElementById('offlineNotice'),
   presetSelect: document.getElementById('presetSelect'),
   filenameInput: document.getElementById('filenameInput'),
+  interceptToggle: document.getElementById('interceptToggle'),
+  interceptMinSelect: document.getElementById('interceptMinSelect'),
   capturePageBtn: document.getElementById('capturePageBtn'),
   feedback: document.getElementById('feedback'),
   detectedCount: document.getElementById('detectedCount'),
@@ -107,6 +109,17 @@ function renderVideos() {
 }
 
 async function init() {
+  try {
+    const saved = await chrome.storage.local.get(['interceptEnabled', 'interceptMinBytes']);
+    const enabled = saved.interceptEnabled === undefined ? true : Boolean(saved.interceptEnabled);
+    const minBytes = saved.interceptMinBytes === undefined ? 20971520 : Number(saved.interceptMinBytes);
+    el.interceptToggle.checked = enabled;
+    el.interceptMinSelect.value = String(minBytes);
+    el.interceptMinSelect.disabled = !enabled;
+  } catch {
+    // Ignore storage error
+  }
+
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab || null;
   if (activeTab?.title) {
@@ -158,6 +171,17 @@ async function init() {
 
 el.openDashboardBtn.addEventListener('click', () => {
   chrome.tabs.create({ url: LOCAL_APP_URL });
+});
+
+el.interceptToggle.addEventListener('change', () => {
+  const enabled = el.interceptToggle.checked;
+  el.interceptMinSelect.disabled = !enabled;
+  chrome.storage.local.set({ interceptEnabled: enabled }).catch(() => {});
+});
+
+el.interceptMinSelect.addEventListener('change', () => {
+  const minBytes = Number(el.interceptMinSelect.value) || 0;
+  chrome.storage.local.set({ interceptMinBytes: minBytes }).catch(() => {});
 });
 
 el.wakeColabBtn.addEventListener('click', () => {

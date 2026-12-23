@@ -14,7 +14,7 @@
         <div class="brand-icon" aria-hidden="true">⚡</div>
         <div>
           <h1>ColabIDM</h1>
-          <span class="subtitle">Colab GPU Compress + Multi-Stream IDM</span>
+          <span class="subtitle">Colab GPU &amp; Lossless Zstd Compress + Multi-Stream IDM</span>
         </div>
       </div>
 
@@ -83,13 +83,13 @@
   <dialog id="addUrlModal" class="modal">
     <form id="addUrlForm" class="modal-card" method="dialog">
       <div class="modal-header">
-        <h2>Add Video Download</h2>
+        <h2>Add Download</h2>
         <button type="button" class="icon-close" data-close="addUrlModal">&times;</button>
       </div>
       <div class="modal-body">
         <label class="field">
-          <span>Video or Page URL</span>
-          <input id="urlInput" type="url" placeholder="https://example.com/video-4k.mp4 or any video webpage" required />
+          <span>File, Video, or Page URL</span>
+          <input id="urlInput" type="url" placeholder="https://example.com/file.iso, video.mp4, or any webpage" required />
         </label>
 
         <label class="field">
@@ -102,14 +102,14 @@
             <input type="radio" name="mode" value="colab" checked />
             <div>
               <strong>Compress on Colab</strong>
-              <small>Shrink on cloud GPU before downloading</small>
+              <small>Shrink videos (GPU) or any file (Lossless Zstd) before downloading</small>
             </div>
           </label>
           <label class="radio-card" id="directModeCard">
             <input type="radio" name="mode" value="direct" id="directModeRadio" />
             <div>
               <strong>Direct (No Colab)</strong>
-              <small id="directModeHint">Fast multi-stream for direct MP4/MKV/WEBM</small>
+              <small id="directModeHint">Fast multi-stream for direct files (.mp4, .iso, .zip, .pdf)</small>
             </div>
           </label>
         </div>
@@ -118,14 +118,21 @@
           <label class="field">
             <span>Compression Preset</span>
             <select id="presetSelect">
-              <option value="4k_compressed">4K Compressed (2160p • H.265 • 128k)</option>
-              <option value="1440p_compressed">1440p 2K Compressed (H.265 • 128k)</option>
-              <option value="1080p_sharp">1080p Sharp (High Quality • Crisp Text • 128k)</option>
-              <option value="1080p_balanced">1080p Balanced (H.265 • High Savings • 96k)</option>
-              <option value="720p_data_saver">720p Data Saver (H.265 • Small • 64k)</option>
-              <option value="480p_ultra_light">480p Ultra-Light (H.265 • Tiny • 64k)</option>
-              <option value="1080p_compatible">1080p Compatible (H.264 • Universal • 96k)</option>
-              <option value="custom">Custom...</option>
+              <optgroup label="Video Compression (GPU)">
+                <option value="4k_compressed">4K Compressed (2160p • H.265 • 128k)</option>
+                <option value="1440p_compressed">1440p 2K Compressed (H.265 • 128k)</option>
+                <option value="1080p_sharp">1080p Sharp (High Quality • Crisp Text • 128k)</option>
+                <option value="1080p_balanced">1080p Balanced (H.265 • High Savings • 96k)</option>
+                <option value="720p_data_saver">720p Data Saver (H.265 • Small • 64k)</option>
+                <option value="480p_ultra_light">480p Ultra-Light (H.265 • Tiny • 64k)</option>
+                <option value="1080p_compatible">1080p Compatible (H.264 • Universal • 96k)</option>
+                <option value="custom">Custom Video...</option>
+              </optgroup>
+              <optgroup label="Any File — Lossless Auto-Unpack (Zstd)">
+                <option value="zstd_fast">Zstd Fast (Lossless • Level 6 • Auto-Unpacks)</option>
+                <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12 • Auto-Unpacks)</option>
+                <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19 • Max Shrink)</option>
+              </optgroup>
             </select>
           </label>
 
@@ -189,7 +196,7 @@
         </label>
 
         <label class="field">
-          <span>Default Compression Preset</span>
+          <span>Default Video Compression Preset</span>
           <select id="settingDefaultPreset">
             <option value="4k_compressed">4K Compressed (2160p • H.265)</option>
             <option value="1440p_compressed">1440p 2K Compressed (H.265)</option>
@@ -198,6 +205,15 @@
             <option value="720p_data_saver">720p Data Saver (H.265)</option>
             <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
             <option value="1080p_compatible">1080p Compatible (H.264)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Default File Compression Preset (Any File — Lossless Auto-Unpack)</span>
+          <select id="settingDefaultFilePreset">
+            <option value="zstd_fast">Zstd Fast (Lossless • Level 6)</option>
+            <option value="zstd_balanced">Zstd Balanced (Lossless • Level 12)</option>
+            <option value="zstd_ultra">Zstd Ultra (Lossless • Level 19)</option>
           </select>
         </label>
 

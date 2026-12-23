@@ -1,9 +1,9 @@
-# ColabIDM — Cloud GPU Compression + Multi-Stream IDM
+# ColabIDM — Cloud GPU & Universal File Compression + Multi-Stream IDM
 
-Download large 4K videos from almost any website without burning your personal internet data:
-1. **Google Colab (GPU)** fetches and compresses the video (`yt-dlp` + `aria2c` + NVIDIA `hevc_nvenc`/`h264_nvenc`).
-2. **ColabIDM on Windows** downloads only the much smaller compressed file using **8–16 parallel connections** with pause, resume, and automatic chunk retry.
-3. **Chrome / Edge Extension** detects videos playing on any website (`.mp4`, `.m3u8`, `.mpd`, or page links) for 1-click capture.
+Download large 4K videos **or any file** (`.iso`, `.csv`, `.json`, `.sql`, `.pdf`, `.exe`, `.tar`, datasets, archives) from almost any website without burning your personal internet data:
+1. **Google Colab** fetches the video or file at cloud fiber speed (16-connection `aria2c`) and compresses it — **NVIDIA GPU H.265/H.264** for videos, or **lossless Zstandard (`zstd`)** for any general file (with a smart 5% savings guard so already-compressed files skip wrapping).
+2. **ColabIDM on Windows** downloads only the much smaller compressed file over Google Drive's 10 Gbps CDN using **8–16 parallel connections** with pause, resume, and automatic chunk retry — and **automatically unpacks `.zst` files back to the exact bit-for-bit original file** with zero extra Windows software.
+3. **Chrome / Edge Extension** detects videos playing on any website AND optionally **intercepts browser downloads (`≥ 20 MB` default, toggleable)** just like IDM.
 
 ---
 
@@ -47,7 +47,9 @@ Download large 4K videos from almost any website without burning your personal i
 - **1080p Balanced (Default):** H.265 (`hevc_nvenc`, spatial AQ, AAC 96k) — typically cuts files by **50%–90%**.
 - **720p Data Saver / 480p Ultra-Light:** Best when on strict mobile data caps.
 - **1080p Compatible (H.264):** Plays on older TVs and built-in Windows Media Player without needing the HEVC extension.
-- **Direct (No Colab):** Available for small direct `.mp4`/`.mkv`/`.webm`/`.mov` files to use ColabIDM as a regular fast multi-stream downloader even when Colab isn't open.
+- **Any File — Lossless Auto-Unpack (`Zstd Fast / Balanced / Ultra`):** Compresses any file (`.iso`, `.tar`, `.csv`, `.json`, `.sql`, `.pdf`, `.exe`, `.wav`, `.bmp`, etc.) losslessly on Colab, skips `.zst` wrapping if savings are `< 5%`, downloads fast, and automatically unpacks back to the exact original file on Windows (zero extra tools needed).
+- **IDM Browser Download Catcher:** Toggle **Catch browser downloads** (`All / ≥ 10 MB / ≥ 20 MB / ≥ 50 MB`) in the extension popup. Fails open to normal browser downloads whenever the local app isn't running.
+- **Direct (No Colab):** Available for direct file links (`.mp4`, `.iso`, `.zip`, `.pdf`, etc.) to use ColabIDM as a fast multi-stream downloader even when Colab isn't open.
 
 ---
 

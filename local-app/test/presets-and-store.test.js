@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import {
   PRESETS,
   resolvePreset,
+  classifyUrlKind,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
@@ -75,12 +76,39 @@ test('resolvePreset returns calibrated data-saving defaults and validates custom
   assert.throws(() => resolvePreset('unknown_preset'));
 });
 
-test('isDirectDownloadableUrl accepts progressive files and rejects manifests/webpages', () => {
+test('resolvePreset supports zstd universal lossless file presets', () => {
+  const fast = resolvePreset('zstd_fast');
+  assert.equal(fast.job_type, 'file');
+  assert.equal(fast.level, 6);
+  const bal = resolvePreset('zstd_balanced');
+  assert.equal(bal.job_type, 'file');
+  assert.equal(bal.level, 12);
+  const ultra = resolvePreset('zstd_ultra');
+  assert.equal(ultra.job_type, 'file');
+  assert.equal(ultra.level, 19);
+});
+
+test('classifyUrlKind distinguishes video links/sites from general files', () => {
+  assert.equal(classifyUrlKind('https://www.youtube.com/watch?v=abc'), 'video');
+  assert.equal(classifyUrlKind('https://x.com/user/status/123'), 'video');
+  assert.equal(classifyUrlKind('https://cdn.example.com/movie.mp4'), 'video');
+  assert.equal(classifyUrlKind('https://cdn.example.com/master.m3u8'), 'video');
+  assert.equal(classifyUrlKind('https://releases.ubuntu.com/24.04/ubuntu.iso'), 'file');
+  assert.equal(classifyUrlKind('https://example.com/data/export.csv'), 'file');
+  assert.equal(classifyUrlKind('https://example.com/setup.exe'), 'file');
+  assert.equal(classifyUrlKind('https://example.com/backup.tar.gz'), 'file');
+});
+
+test('isDirectDownloadableUrl accepts general files and progressive videos, rejects manifests/webpages', () => {
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/movie-4k.mp4?token=1'), true);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.mkv'), true);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.webm'), true);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.mov'), true);
+  assert.equal(isDirectDownloadableUrl('https://releases.ubuntu.com/ubuntu-24.04.iso'), true);
+  assert.equal(isDirectDownloadableUrl('https://example.com/export.csv'), true);
+  assert.equal(isDirectDownloadableUrl('https://example.com/report.pdf'), true);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/blob', 'video/mp4'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/blob', 'application/octet-stream'), true);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/master.m3u8'), false);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/stream.mpd'), false);
   assert.equal(isDirectDownloadableUrl('https://cdn.example.com/live', 'application/vnd.apple.mpegurl'), false);
@@ -128,11 +156,15 @@ test('sanitizeFilename handles Windows-hostile chars, reserved names, and dedupl
   }
 });
 
-test('sanitizeFilename guards multi-dot Windows reserved names and preserves .mp4 for dotted titles', () => {
-  // Finding #7
+test('sanitizeFilename guards multi-dot Windows reserved names and preserves general file extensions', () => {
+  // Finding #7 + universal file extensions
   assert.equal(sanitizeFilename('CON.1.mp4'), '_CON.1.mp4');
   assert.equal(sanitizeFilename('NUL.test.mp4'), '_NUL.test.mp4');
+  assert.equal(sanitizeFilename('CON.iso', ''), '_CON.iso');
   assert.equal(sanitizeFilename('Lecture v1.2'), 'Lecture v1.2.mp4');
+  assert.equal(sanitizeFilename('ubuntu-24.04-desktop.iso', ''), 'ubuntu-24.04-desktop.iso');
+  assert.equal(sanitizeFilename('archive.tar.gz', ''), 'archive.tar.gz');
+  assert.equal(sanitizeFilename('report.pdf', ''), 'report.pdf');
 });
 
 test('Store persists config, jobs, and totalBytesSaved across instances', async () => {
