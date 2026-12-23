@@ -48,6 +48,7 @@ function sendJson(res, statusCode, payload, corsOrigin = null) {
 }
 
 async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
+  const ct = String(req.headers['content-type'] || '').toLowerCase();
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
@@ -59,11 +60,66 @@ async function readJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
+  if (ct && !ct.includes('application/json')) {
+    throw Object.assign(new Error('Content-Type must be application/json'), { statusCode: 415 });
+  }
   try {
     return JSON.parse(raw);
   } catch {
     throw Object.assign(new Error('Invalid JSON body'), { statusCode: 400 });
   }
+}
+
+function buildCookieHeaderForUrl(netscapeCookies, targetUrl) {
+  if (!netscapeCookies || typeof netscapeCookies !== 'string') return '';
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return '';
+  }
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname || '/';
+  const isHttps = parsed.protocol === 'https:';
+  const pairs = [];
+
+  for (const rawLine of netscapeCookies.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split('\t');
+    if (parts.length < 7) continue;
+    const [domain, includeSub, cookiePath, secure, , name, value] = parts;
+    if (!name) continue;
+    if (secure === 'TRUE' && !isHttps) continue;
+    const cleanDomain = domain.replace(/^\./, '').toLowerCase();
+    const hostMatch = includeSub === 'TRUE'
+      ? (host === cleanDomain || host.endsWith(`.${cleanDomain}`))
+      : host === cleanDomain;
+    if (!hostMatch) continue;
+    if (!pathname.startsWith(cookiePath || '/')) continue;
+    pairs.push(`${name}=${value}`);
+  }
+  return pairs.join('; ');
+}
+
+function sanitizeJobForClient(job) {
+  if (!job) return job;
+  const { cookies, ...safe } = job;
+  return safe;
+}
+
+async function cleanupJobTempFiles(job) {
+  if (!job?.statePath) return;
+  try {
+    const raw = await fs.readFile(job.statePath, 'utf8');
+    const st = JSON.parse(raw);
+    if (st.partPath) {
+      await fs.rm(st.partPath, { force: true });
+    }
+  } catch {
+    // Ignore missing state file
+  }
+  await fs.rm(job.statePath, { force: true }).catch(() => {});
 }
 
 function deriveFilenameFromUrl(rawUrl, fallback = 'video.mp4') {
@@ -102,6 +158,8 @@ export function createAppServer({
   const downloader = new SegmentedDownloader();
   const sseClients = new Set();
   const pollFailures = new Map();
+  const activeDownloadPromises = new Set();
+  const transientCookies = new Map();
   let pollTimer = null;
   let polling = false;
 
@@ -136,8 +194,10 @@ export function createAppServer({
   }
 
   async function saveAndBroadcastJob(jobPatch) {
-    const saved = await store.upsertJob(jobPatch);
-    broadcast('job_update', saved);
+    const { cookies, ...persistable } = jobPatch;
+    const saved = await store.upsertJob(persistable);
+    const clientView = sanitizeJobForClient(saved);
+    broadcast('job_update', clientView);
     return saved;
   }
 
@@ -158,6 +218,14 @@ export function createAppServer({
     }
   }
 
+  downloader.on('started', ({ id, statePath }) => {
+    const job = store.getJob(id);
+    if (!job) return;
+    store.upsertJob({ ...job, statePath }).then((saved) => {
+      broadcast('job_update', sanitizeJobForClient(saved));
+    }).catch(() => {});
+  });
+
   downloader.on('progress', (p) => {
     const job = store.getJob(p.id);
     if (!job || job.status !== 'downloading') return;
@@ -172,103 +240,121 @@ export function createAppServer({
       segments: p.segments,
     };
     store.jobs.set(job.id, updated);
-    broadcast('job_update', updated);
+    broadcast('job_update', sanitizeJobForClient(updated));
   });
 
-  async function runLocalDownload(job, { url, headers, resumeStatePath = null }) {
-    const cfg = store.getConfig();
-    const downloadStart = resumeStatePath
-      ? downloader.resume(job.id, { statePath: resumeStatePath, url, headers })
-      : downloader.start({
-          id: job.id,
-          url,
-          destDir: cfg.downloadDir,
-          filename: job.filename,
-          headers,
-          connections: cfg.connections,
+  function runLocalDownload(job, { url, headers, resumeStatePath = null }) {
+    const run = (async () => {
+      const cfg = store.getConfig();
+      const downloadStart = resumeStatePath
+        ? downloader.resume(job.id, { statePath: resumeStatePath, url, headers })
+        : downloader.start({
+            id: job.id,
+            url,
+            destDir: cfg.downloadDir,
+            filename: job.filename,
+            headers,
+            connections: cfg.connections,
+          });
+
+      try {
+        const result = await downloadStart;
+        transientCookies.delete(job.id);
+        const latest = store.getJob(job.id) || job;
+        const bytesSaved = latest.mode === 'colab' && latest.originalBytes > result.totalBytes
+          ? latest.originalBytes - result.totalBytes
+          : 0;
+
+        if (bytesSaved > 0) {
+          await store.addBytesSaved(bytesSaved);
+        }
+
+        const completed = await saveAndBroadcastJob({
+          ...latest,
+          status: 'completed',
+          stageProgress: 100,
+          downloadedBytes: result.totalBytes,
+          outputBytes: result.totalBytes,
+          bytesSaved,
+          speedBps: 0,
+          etaSeconds: 0,
+          filePath: result.filePath,
+          filename: path.basename(result.filePath),
+          statePath: null,
+          segments: [],
+          error: null,
         });
 
-    try {
-      const result = await downloadStart;
-      const latest = store.getJob(job.id) || job;
-      const bytesSaved = latest.mode === 'colab' && latest.originalBytes > result.totalBytes
-        ? latest.originalBytes - result.totalBytes
-        : 0;
+        broadcast('status', getStatusPayload());
 
-      if (bytesSaved > 0) {
-        await store.addBytesSaved(bytesSaved);
-      }
-
-      const completed = await saveAndBroadcastJob({
-        ...latest,
-        status: 'completed',
-        stageProgress: 100,
-        downloadedBytes: result.totalBytes,
-        outputBytes: result.totalBytes,
-        bytesSaved,
-        speedBps: 0,
-        etaSeconds: 0,
-        filePath: result.filePath,
-        filename: path.basename(result.filePath),
-        statePath: null,
-        segments: [],
-        error: null,
-      });
-
-      broadcast('status', getStatusPayload());
-
-      if (completed.mode === 'colab' && completed.colabJobId && colab.isConfigured()) {
-        colab.deleteJob(completed.colabJobId).catch(() => {});
-      }
-    } catch (err) {
-      const latest = store.getJob(job.id) || job;
-      if (/paused/i.test(err.message)) {
+        if (completed.mode === 'colab' && completed.colabJobId && colab.isConfigured()) {
+          colab.deleteJob(completed.colabJobId).catch(() => {});
+        }
+      } catch (err) {
+        const latest = store.getJob(job.id) || job;
+        if (/paused/i.test(err.message)) {
+          const statePath = downloader.knownStatePaths.get(job.id) || latest.statePath || null;
+          await saveAndBroadcastJob({
+            ...latest,
+            status: 'paused',
+            speedBps: 0,
+            etaSeconds: null,
+            statePath,
+          });
+          return;
+        }
+        if (/cancel/i.test(err.message)) {
+          transientCookies.delete(job.id);
+          await saveAndBroadcastJob({
+            ...latest,
+            status: 'cancelled',
+            speedBps: 0,
+            etaSeconds: null,
+            statePath: null,
+            segments: [],
+          });
+          return;
+        }
         const statePath = downloader.knownStatePaths.get(job.id) || latest.statePath || null;
         await saveAndBroadcastJob({
           ...latest,
-          status: 'paused',
+          status: 'failed',
           speedBps: 0,
           etaSeconds: null,
           statePath,
+          error: err.message,
         });
-        return;
       }
-      if (/cancel/i.test(err.message)) {
-        await saveAndBroadcastJob({
-          ...latest,
-          status: 'cancelled',
-          speedBps: 0,
-          etaSeconds: null,
-          statePath: null,
-          segments: [],
-        });
-        return;
-      }
-      const statePath = downloader.knownStatePaths.get(job.id) || latest.statePath || null;
-      await saveAndBroadcastJob({
-        ...latest,
-        status: 'failed',
-        speedBps: 0,
-        etaSeconds: null,
-        statePath,
-        error: err.message,
-      });
-    }
+    })();
+
+    activeDownloadPromises.add(run);
+    run.finally(() => activeDownloadPromises.delete(run));
+    return run;
   }
 
   async function startColabJob(job) {
     try {
+      const cookies = transientCookies.get(job.id) || null;
       const created = await colab.createJob({
         url: job.url,
         filename: job.filename,
         headers: job.headers || {},
-        cookies: job.cookies || null,
+        cookies,
         preset: job.preset,
         save_to_drive: Boolean(job.saveToDrive && colabStatus.drive_mounted),
       });
+      transientCookies.delete(job.id);
+
+      // Re-check local job status after await so cancelled/deleted jobs are never resurrected
+      const current = store.getJob(job.id);
+      if (!current || current.status === 'cancelled') {
+        colab.cancelJob(created.id).catch(() => {});
+        return;
+      }
+
       pollFailures.set(job.id, 0);
       await saveAndBroadcastJob({
-        ...job,
+        ...current,
         colabJobId: created.id,
         status: created.status || 'queued',
         stageProgress: 0,
@@ -276,6 +362,9 @@ export function createAppServer({
       });
       ensurePolling();
     } catch (err) {
+      const current = store.getJob(job.id);
+      if (!current || current.status === 'cancelled') return;
+
       const isDisconnect = err instanceof ColabError &&
         (err.statusCode >= 500 || err.code === 'UNREACHABLE' || err.code === 'TIMEOUT');
       if (isDisconnect) {
@@ -283,7 +372,7 @@ export function createAppServer({
         broadcast('status', getStatusPayload());
       }
       await saveAndBroadcastJob({
-        ...job,
+        ...current,
         status: 'failed',
         error: isDisconnect ? `Colab disconnected: ${err.message}` : err.message,
       });
@@ -305,11 +394,16 @@ export function createAppServer({
       for (const job of activeJobs) {
         try {
           const remote = await colab.getJob(job.colabJobId);
+          // Re-check local job after await so cancelled/deleted jobs are never resurrected
+          const current = store.getJob(job.id);
+          if (!current || !COLAB_ACTIVE_STATUSES.has(current.status)) {
+            continue;
+          }
           pollFailures.set(job.id, 0);
 
           if (remote.status === 'failed') {
             await saveAndBroadcastJob({
-              ...job,
+              ...current,
               status: 'failed',
               error: remote.error || 'Colab failed to process video',
             });
@@ -317,18 +411,18 @@ export function createAppServer({
           }
 
           if (remote.status === 'cancelled') {
-            await saveAndBroadcastJob({ ...job, status: 'cancelled' });
+            await saveAndBroadcastJob({ ...current, status: 'cancelled' });
             continue;
           }
 
           if (remote.status === 'ready') {
             const dlJob = await saveAndBroadcastJob({
-              ...job,
+              ...current,
               status: 'downloading',
               stageProgress: 0,
-              originalBytes: remote.original_bytes || job.originalBytes || 0,
+              originalBytes: remote.original_bytes || current.originalBytes || 0,
               outputBytes: remote.output_bytes || 0,
-              filename: remote.filename ? sanitizeFilename(remote.filename) : job.filename,
+              filename: remote.filename ? sanitizeFilename(remote.filename) : current.filename,
               drivePath: remote.drive_path || null,
               speedText: '',
               error: null,
@@ -342,16 +436,21 @@ export function createAppServer({
           }
 
           await saveAndBroadcastJob({
-            ...job,
-            status: remote.status || job.status,
+            ...current,
+            status: remote.status || current.status,
             stageProgress: Math.round(Number(remote.stage_progress) || 0),
             speedText: remote.speed_text || '',
             etaSeconds: remote.eta_seconds ?? null,
-            originalBytes: remote.original_bytes || job.originalBytes || 0,
-            outputBytes: remote.output_bytes || job.outputBytes || 0,
-            filename: remote.filename ? sanitizeFilename(remote.filename) : job.filename,
+            originalBytes: remote.original_bytes || current.originalBytes || 0,
+            outputBytes: remote.output_bytes || current.outputBytes || 0,
+            filename: remote.filename ? sanitizeFilename(remote.filename) : current.filename,
           });
         } catch (err) {
+          const current = store.getJob(job.id);
+          if (!current || !COLAB_ACTIVE_STATUSES.has(current.status)) {
+            pollFailures.delete(job.id);
+            continue;
+          }
           const count = (pollFailures.get(job.id) || 0) + 1;
           pollFailures.set(job.id, count);
           if (count >= 3) {
@@ -363,7 +462,7 @@ export function createAppServer({
             };
             broadcast('status', getStatusPayload());
             await saveAndBroadcastJob({
-              ...job,
+              ...current,
               status: 'failed',
               error: `Colab disconnected: ${err.message}`,
             });
@@ -434,6 +533,12 @@ export function createAppServer({
       return;
     }
 
+    // Block cross-origin state-changing requests (loopback CSRF protection)
+    if (origin && !corsOrigin && req.method !== 'GET' && req.method !== 'HEAD') {
+      sendJson(res, 403, { error: 'Origin not allowed' });
+      return;
+    }
+
     const url = new URL(req.url, `http://${host}`);
     const pathname = url.pathname;
 
@@ -501,7 +606,7 @@ export function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/jobs') {
-        sendJson(res, 200, { jobs: store.listJobs() }, corsOrigin);
+        sendJson(res, 200, { jobs: store.listJobs().map(sanitizeJobForClient) }, corsOrigin);
         return;
       }
 
@@ -549,6 +654,11 @@ export function createAppServer({
           ? sanitizeFilename(body.filename)
           : deriveFilenameFromUrl(rawUrl);
 
+        const rawCookies = typeof body.cookies === 'string' && body.cookies.trim() ? body.cookies : null;
+        if (rawCookies) {
+          transientCookies.set(id, rawCookies);
+        }
+
         const job = await saveAndBroadcastJob({
           id,
           url: rawUrl,
@@ -558,7 +668,6 @@ export function createAppServer({
           preset,
           saveToDrive: Boolean(body.saveToDrive && colabStatus.drive_mounted),
           headers: body.headers && typeof body.headers === 'object' ? body.headers : {},
-          cookies: typeof body.cookies === 'string' && body.cookies.trim() ? body.cookies : null,
           status: mode === 'direct' ? 'downloading' : 'queued',
           stageProgress: 0,
           originalBytes: 0,
@@ -576,12 +685,14 @@ export function createAppServer({
           error: null,
         });
 
-        sendJson(res, 201, { job }, corsOrigin);
+        sendJson(res, 201, { job: sanitizeJobForClient(job) }, corsOrigin);
 
         if (mode === 'direct') {
           const directHeaders = {};
           if (job.headers?.referer) directHeaders.Referer = job.headers.referer;
           if (job.headers?.user_agent) directHeaders['User-Agent'] = job.headers.user_agent;
+          const cookieHeader = buildCookieHeaderForUrl(rawCookies, job.url);
+          if (cookieHeader) directHeaders.Cookie = cookieHeader;
           runLocalDownload(job, { url: job.url, headers: directHeaders });
         } else {
           startColabJob(job);
@@ -616,16 +727,19 @@ export function createAppServer({
             return;
           }
           const resumed = await saveAndBroadcastJob({ ...job, status: 'downloading', error: null });
-          sendJson(res, 200, { job: resumed }, corsOrigin);
+          sendJson(res, 200, { job: sanitizeJobForClient(resumed) }, corsOrigin);
           const dlUrl = job.mode === 'colab' && job.colabJobId ? colab.getDownloadUrl(job.colabJobId) : job.url;
-          const headers = job.mode === 'colab' ? colab.getAuthHeaders() : {};
+          const headers = job.mode === 'colab' ? colab.getAuthHeaders() : undefined;
           runLocalDownload(resumed, { url: dlUrl, headers, resumeStatePath: job.statePath });
           return;
         }
 
         if (action === 'cancel') {
+          transientCookies.delete(jobId);
           if (job.status === 'downloading') {
             await downloader.cancel(jobId);
+          } else {
+            await cleanupJobTempFiles(job);
           }
           if (job.mode === 'colab' && job.colabJobId && colab.isConfigured()) {
             await colab.cancelJob(job.colabJobId).catch(() => {});
@@ -638,11 +752,12 @@ export function createAppServer({
             segments: [],
             statePath: null,
           });
-          sendJson(res, 200, { job: updated }, corsOrigin);
+          sendJson(res, 200, { job: sanitizeJobForClient(updated) }, corsOrigin);
           return;
         }
 
         if (action === 'retry') {
+          await cleanupJobTempFiles(job);
           if (job.mode === 'colab') {
             const retried = await saveAndBroadcastJob({
               ...job,
@@ -653,7 +768,7 @@ export function createAppServer({
               segments: [],
               statePath: null,
             });
-            sendJson(res, 200, { job: retried }, corsOrigin);
+            sendJson(res, 200, { job: sanitizeJobForClient(retried) }, corsOrigin);
             startColabJob(retried);
           } else {
             const retried = await saveAndBroadcastJob({
@@ -664,10 +779,12 @@ export function createAppServer({
               segments: [],
               statePath: null,
             });
-            sendJson(res, 200, { job: retried }, corsOrigin);
+            sendJson(res, 200, { job: sanitizeJobForClient(retried) }, corsOrigin);
             const directHeaders = {};
             if (job.headers?.referer) directHeaders.Referer = job.headers.referer;
             if (job.headers?.user_agent) directHeaders['User-Agent'] = job.headers.user_agent;
+            const cookieHeader = buildCookieHeaderForUrl(transientCookies.get(jobId), job.url);
+            if (cookieHeader) directHeaders.Cookie = cookieHeader;
             runLocalDownload(retried, { url: job.url, headers: directHeaders });
           }
           return;
@@ -692,11 +809,18 @@ export function createAppServer({
           sendJson(res, 404, { error: 'Job not found' }, corsOrigin);
           return;
         }
+        transientCookies.delete(jobId);
         if (job.status === 'downloading') {
           await downloader.cancel(jobId);
+        } else {
+          await cleanupJobTempFiles(job);
         }
         if (job.mode === 'colab' && job.colabJobId && colab.isConfigured()) {
-          colab.deleteJob(job.colabJobId).catch(() => {});
+          if (COLAB_ACTIVE_STATUSES.has(job.status)) {
+            colab.cancelJob(job.colabJobId).catch(() => {});
+          } else {
+            colab.deleteJob(job.colabJobId).catch(() => {});
+          }
         }
         await store.deleteJob(jobId);
         broadcast('job_deleted', { id: jobId });
@@ -753,7 +877,9 @@ export function createAppServer({
       }
     }
 
-    // Mark interrupted downloading jobs as paused if saved state exists
+    // Mark interrupted downloading jobs as paused if saved state exists,
+    // and resume polling any stored active Colab jobs.
+    let hasActiveColab = false;
     for (const job of store.listJobs()) {
       if (job.status === 'downloading') {
         await store.upsertJob({
@@ -761,7 +887,12 @@ export function createAppServer({
           status: job.statePath ? 'paused' : 'failed',
           error: job.statePath ? null : 'Interrupted by app shutdown — click Retry',
         });
+      } else if (job.mode === 'colab' && COLAB_ACTIVE_STATUSES.has(job.status) && job.colabJobId) {
+        hasActiveColab = true;
       }
+    }
+    if (hasActiveColab && colab.isConfigured()) {
+      ensurePolling();
     }
 
     await new Promise((resolve, reject) => {
@@ -782,9 +913,13 @@ export function createAppServer({
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    for (const id of Array.from(downloader.probing.keys())) {
+      await downloader.pause(id).catch(() => {});
+    }
     for (const id of Array.from(downloader.active.keys())) {
       await downloader.pause(id).catch(() => {});
     }
+    await Promise.allSettled(Array.from(activeDownloadPromises));
     for (const res of sseClients) {
       try {
         res.end();

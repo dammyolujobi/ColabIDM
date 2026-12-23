@@ -311,3 +311,155 @@ test('SegmentedDownloader cancel cleans up .part and .colabidm.json files', asyn
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('SegmentedDownloader emits started event with statePath immediately', async () => {
+  // Finding #2 (part A)
+  const payload = createPayload(256 * 1024);
+  const srv = await startFileServer(payload, { supportRanges: true });
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-started-'));
+  try {
+    const dl = new SegmentedDownloader();
+    let startedEvent = null;
+    dl.on('started', (ev) => { startedEvent = ev; });
+    await dl.start({ id: 'job-started', url: srv.url, destDir: tmp, filename: 's.mp4', connections: 2 });
+    assert.ok(startedEvent?.statePath?.endsWith('.colabidm.json'));
+  } finally {
+    await srv.close();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('SegmentedDownloader resets offset to 0 when retrying a non-Range server', async () => {
+  // Finding #3
+  const payload = createPayload(512 * 1024);
+  let attempts = 0;
+  const server = http.createServer((req, res) => {
+    if (req.method === 'HEAD' || req.headers.range) {
+      res.writeHead(200, { 'Content-Length': String(payload.length), 'Content-Type': 'video/mp4' });
+      res.end();
+      return;
+    }
+    attempts += 1;
+    res.writeHead(200, { 'Content-Length': String(payload.length), 'Content-Type': 'video/mp4' });
+    if (attempts === 1) {
+      res.write(payload.subarray(0, 64 * 1024));
+      setTimeout(() => req.socket.destroy(), 60);
+      return;
+    }
+    res.end(payload);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/nonrange.mp4`;
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-nonrange-'));
+  try {
+    const dl = new SegmentedDownloader();
+    const res = await dl.start({
+      id: 'job-nonrange',
+      url,
+      destDir: tmp,
+      filename: 'nonrange.mp4',
+      connections: 4,
+      maxRetries: 3,
+      retryDelayMs: 15,
+    });
+    const written = await fs.readFile(res.filePath);
+    assert.equal(written.equals(payload), true);
+  } finally {
+    await new Promise((r) => server.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('SegmentedDownloader resume with empty headers object preserves saved headers', async () => {
+  // Finding #4 (part A)
+  const payload = createPayload(3 * 1024 * 1024);
+  const seenReferers = [];
+  const srv = http.createServer((req, res) => {
+    if (req.headers.referer) seenReferers.push(req.headers.referer);
+    if (req.headers.referer !== 'https://origin.test/page') {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Length': String(payload.length), 'Accept-Ranges': 'bytes' });
+      res.end();
+      return;
+    }
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    const start = m ? Number(m[1]) : 0;
+    const end = m && m[2] ? Number(m[2]) : payload.length - 1;
+    const slice = payload.subarray(start, end + 1);
+    res.writeHead(206, {
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+      'Content-Length': String(slice.length),
+    });
+    let off = 0;
+    const next = () => {
+      if (res.destroyed || req.destroyed) return;
+      if (off >= slice.length) { res.end(); return; }
+      const n = Math.min(off + 32 * 1024, slice.length);
+      res.write(slice.subarray(off, n));
+      off = n;
+      setTimeout(next, 8);
+    };
+    next();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/protected.mp4`;
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-hdr-'));
+  try {
+    const dl = new SegmentedDownloader();
+    let paused = false;
+    const p1 = dl.start({
+      id: 'job-hdr',
+      url,
+      destDir: tmp,
+      filename: 'protected.mp4',
+      headers: { Referer: 'https://origin.test/page' },
+      connections: 2,
+    });
+    dl.on('progress', async (p) => {
+      if (!paused && p.downloadedBytes >= 128 * 1024) {
+        paused = true;
+        await dl.pause('job-hdr');
+      }
+    });
+    await assert.rejects(p1, /paused/i);
+    const statePath = path.join(tmp, 'protected.mp4.colabidm.json');
+    const res = await dl.resume('job-hdr', { statePath, headers: {}, retryDelayMs: 15 });
+    assert.equal(res.totalBytes, payload.length);
+  } finally {
+    await new Promise((r) => srv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('SegmentedDownloader cancel aborts an in-flight probeRemote cleanly', async () => {
+  // Finding #15
+  let headTimer;
+  const srv = http.createServer((req, res) => {
+    headTimer = setTimeout(() => {
+      if (!res.writableEnded) {
+        res.writeHead(200, { 'Content-Length': '1024', 'Accept-Ranges': 'bytes' });
+        res.end();
+      }
+    }, 500);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/slow-probe.mp4`;
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-probe-'));
+  try {
+    const dl = new SegmentedDownloader();
+    const run = dl.start({ id: 'job-probe', url, destDir: tmp, filename: 'slow.mp4', connections: 2 });
+    setTimeout(() => dl.cancel('job-probe'), 40);
+    await assert.rejects(run, /cancel/i);
+    const files = await fs.readdir(tmp);
+    assert.deepEqual(files, []);
+  } finally {
+    clearTimeout(headTimer);
+    await new Promise((r) => srv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

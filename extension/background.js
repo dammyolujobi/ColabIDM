@@ -1,7 +1,21 @@
-import { classifyMediaCandidate, formatNetscapeCookies, upsertTabMedia } from './lib/sniffer.js';
+import {
+  classifyMediaCandidate,
+  formatNetscapeCookies,
+  mergeChromeCookies,
+  parseTotalBytesFromHeaders,
+  upsertTabMedia,
+} from './lib/sniffer.js';
 
 const LOCAL_APP_URL = 'http://127.0.0.1:8765';
 const pendingHeaders = new Map();
+const tabWriteChains = new Map();
+
+function enqueueTabUpdate(tabId, fn) {
+  const prev = tabWriteChains.get(tabId) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  tabWriteChains.set(tabId, next);
+  return next;
+}
 
 function tabKey(tabId) {
   return `media_tab_${tabId}`;
@@ -48,7 +62,7 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     }
   },
   { urls: ['<all_urls>'] },
-  ['requestHeaders'],
+  ['requestHeaders', 'extraHeaders'],
 );
 
 chrome.webRequest.onHeadersReceived.addListener(
@@ -58,49 +72,59 @@ chrome.webRequest.onHeadersReceived.addListener(
     pendingHeaders.delete(details.requestId);
 
     const contentType = getHeader(details.responseHeaders, 'content-type');
-    const contentLength = Number(getHeader(details.responseHeaders, 'content-length')) || 0;
+    const contentRange = getHeader(details.responseHeaders, 'content-range');
+    const contentLengthHeader = getHeader(details.responseHeaders, 'content-length');
+    const totalBytes = parseTotalBytesFromHeaders(contentRange, contentLengthHeader);
     const classified = classifyMediaCandidate({
       url: details.url,
       contentType,
-      contentLength,
+      contentLength: totalBytes,
     });
     if (!classified) return;
 
-    (async () => {
+    enqueueTabUpdate(details.tabId, async () => {
       const current = await getTabMedia(details.tabId);
       const updated = upsertTabMedia(current, {
         url: details.url,
         kind: classified.kind,
         isDirect: classified.isDirect,
         contentType,
-        contentLength,
+        contentLength: totalBytes,
         referer: reqMeta.referer || '',
         userAgent: reqMeta.userAgent || '',
       });
       await setTabMedia(details.tabId, updated);
-    })();
+    });
   },
   { urls: ['<all_urls>'] },
-  ['responseHeaders'],
+  ['responseHeaders', 'extraHeaders'],
 );
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.url) {
-    clearTabMedia(tabId);
+    enqueueTabUpdate(tabId, () => clearTabMedia(tabId));
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  clearTabMedia(tabId);
+  enqueueTabUpdate(tabId, () => clearTabMedia(tabId)).finally(() => {
+    tabWriteChains.delete(tabId);
+  });
 });
 
-async function getCookiesForUrl(url) {
-  try {
-    const cookies = await chrome.cookies.getAll({ url });
-    return cookies.length > 0 ? formatNetscapeCookies(cookies) : null;
-  } catch {
-    return null;
+async function getCookiesForUrls(urls = []) {
+  const uniqueUrls = Array.from(new Set(urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u))));
+  const lists = [];
+  for (const u of uniqueUrls) {
+    try {
+      const cookies = await chrome.cookies.getAll({ url: u });
+      if (cookies.length > 0) lists.push(cookies);
+    } catch {
+      // Ignore inaccessible URL
+    }
   }
+  const merged = mergeChromeCookies(...lists);
+  return merged.length > 0 ? formatNetscapeCookies(merged) : null;
 }
 
 function notify(title, message) {
@@ -113,7 +137,7 @@ function notify(title, message) {
 }
 
 async function sendCaptureToLocalApp({ url, filename, mode = 'colab', presetId, headers = {}, contentType = '', cookieUrl }) {
-  const cookies = await getCookiesForUrl(cookieUrl || url);
+  const cookies = await getCookiesForUrls([url, cookieUrl]);
   const res = await fetch(`${LOCAL_APP_URL}/api/capture`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

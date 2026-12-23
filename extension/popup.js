@@ -39,10 +39,16 @@ function showFeedback(text, isError = false) {
   el.feedback.hidden = false;
 }
 
-async function triggerCapture({ url, mode, headers = {}, contentType = '' }) {
+function extForKind(kind) {
+  const map = { MP4: '.mp4', WEBM: '.webm', MKV: '.mkv', MOV: '.mov' };
+  return map[String(kind || '').toUpperCase()] || '.mp4';
+}
+
+async function triggerCapture({ url, mode, kind = 'MP4', headers = {}, contentType = '' }) {
   el.feedback.hidden = true;
   const customName = el.filenameInput.value.trim();
-  const filename = customName || (activeTab?.title ? `${activeTab.title}.mp4` : undefined);
+  const ext = mode === 'direct' ? extForKind(kind) : '.mp4';
+  const filename = customName || (activeTab?.title ? `${activeTab.title}${ext}` : undefined);
   const res = await chrome.runtime.sendMessage({
     type: 'CAPTURE_VIDEO',
     payload: {
@@ -166,6 +172,7 @@ el.videoList.addEventListener('click', (e) => {
   triggerCapture({
     url: item.url,
     mode: btn.dataset.mode,
+    kind: item.kind,
     headers: {
       referer: item.referer || activeTab?.url || '',
       user_agent: item.userAgent || '',

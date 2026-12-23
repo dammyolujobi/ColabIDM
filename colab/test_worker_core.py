@@ -126,6 +126,43 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("Accept-Ranges", all_source)
         self.assertIn("206", all_source)
         self.assertIn("colabidm://", all_source)
+        # Finding #5: cloudflared stdout must continue being drained after finding tunnel URL
+        self.assertIn("drain", all_source.lower())
+        # Finding #13: failure cleanup, process group cancel, and non-deadlocking ffmpeg stderr
+        self.assertIn("start_new_session=True", all_source)
+        self.assertIn("killpg", all_source)
+
+    def test_build_content_disposition_handles_unicode_and_control_chars(self):
+        # Finding #1
+        hdr = worker_core.build_content_disposition('4K — Café "日本語"\r\n.mp4')
+        # Header value MUST encode cleanly as Latin-1 (Starlette/uvicorn requirement)
+        hdr.encode("latin-1")
+        self.assertNotIn("\r", hdr)
+        self.assertNotIn("\n", hdr)
+        self.assertIn("filename=", hdr)
+        self.assertIn("filename*=UTF-8''", hdr)
+
+    def test_target_mb_with_zero_duration_falls_back_to_cq_instead_of_huge_bitrate(self):
+        # Finding #13
+        cmd = worker_core.build_ffmpeg_command(
+            "/tmp/in.mp4",
+            "/tmp/out.mp4",
+            {"max_height": 1080, "codec": "h265", "quality": 26, "audio_bitrate": "128k", "target_mb": 100},
+            use_nvenc=True,
+            duration_sec=0.0,
+        )
+        self.assertIn("-cq", cmd)
+        self.assertNotIn("-maxrate", cmd)
+
+    def test_get_unique_drive_path_deduplicates_existing_files(self):
+        # Finding #13
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            d = pathlib.Path(td)
+            (d / "clip.mp4").write_text("a")
+            (d / "clip (1).mp4").write_text("b")
+            unique = worker_core.get_unique_drive_path(d, "clip.mp4")
+            self.assertEqual(unique.name, "clip (2).mp4")
 
 
 if __name__ == "__main__":

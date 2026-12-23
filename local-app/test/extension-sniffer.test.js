@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import {
   classifyMediaCandidate,
   formatNetscapeCookies,
+  mergeChromeCookies,
+  parseTotalBytesFromHeaders,
   upsertTabMedia,
 } from '../../extension/lib/sniffer.js';
 
@@ -99,4 +101,36 @@ test('extension manifest.json is valid MV3 with required permissions and existin
   for (const rel of filesToCheck) {
     await fs.access(path.join(extDir, rel));
   }
+});
+
+test('Finding #12: Content-Range sizing, cookie merging, extraHeaders, and Direct extension matching', async () => {
+  assert.equal(parseTotalBytesFromHeaders('bytes 0-65535/150000000', '65536'), 150_000_000);
+  assert.equal(parseTotalBytesFromHeaders('', '2500000'), 2_500_000);
+
+  // Small range chunk of a large MP4 must NOT be dropped as <500 KB
+  assert.deepEqual(
+    classifyMediaCandidate({
+      url: 'https://cdn.site.com/movie.mp4',
+      contentType: 'video/mp4',
+      contentLength: 150_000_000,
+    }),
+    { kind: 'MP4', isDirect: true },
+  );
+
+  // Cookie deduplication across tab URL + CDN URL
+  const merged = mergeChromeCookies(
+    [{ domain: '.site.com', path: '/', name: 'a', value: '1' }],
+    [
+      { domain: '.site.com', path: '/', name: 'a', value: '1' },
+      { domain: 'cdn.other.com', path: '/', name: 'cdn_tok', value: 'xyz' },
+    ],
+  );
+  assert.equal(merged.length, 2);
+
+  const bgSrc = await fs.readFile(path.join(extDir, 'background.js'), 'utf8');
+  assert.match(bgSrc, /extraHeaders/);
+  assert.match(bgSrc, /content-range/i);
+
+  const popupSrc = await fs.readFile(path.join(extDir, 'popup.js'), 'utf8');
+  assert.match(popupSrc, /item\.kind/);
 });

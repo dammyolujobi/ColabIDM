@@ -69,6 +69,32 @@ export function classifyMediaCandidate({ url, contentType = '', contentLength = 
   return null;
 }
 
+export function parseTotalBytesFromHeaders(contentRange = '', contentLength = 0) {
+  const cr = String(contentRange || '').trim();
+  if (cr) {
+    const m = /\/(\d+)$/.exec(cr);
+    if (m) {
+      const total = Number(m[1]);
+      if (Number.isFinite(total) && total > 0) return total;
+    }
+  }
+  const cl = Number(contentLength) || 0;
+  return Number.isFinite(cl) && cl > 0 ? cl : 0;
+}
+
+export function mergeChromeCookies(...cookieLists) {
+  const seen = new Map();
+  for (const list of cookieLists) {
+    if (!Array.isArray(list)) continue;
+    for (const c of list) {
+      if (!c || !c.domain || !c.name) continue;
+      const key = `${c.domain}|${c.path || '/'}|${c.name}`;
+      seen.set(key, c);
+    }
+  }
+  return Array.from(seen.values());
+}
+
 export function formatNetscapeCookies(chromeCookies = []) {
   const lines = ['# Netscape HTTP Cookie File'];
   for (const c of chromeCookies) {

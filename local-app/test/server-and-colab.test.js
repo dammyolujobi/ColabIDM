@@ -387,3 +387,244 @@ test('CORS allows chrome-extension origins, blocks arbitrary origins, and SSE em
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Disallowed Origin on POST is rejected with 403 and text/plain body is rejected', async () => {
+  // Finding #11
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-csrf-'));
+  const app = createAppServer({ dataDir: tmp, publicDir: tmp, port: 0 });
+  const { baseUrl } = await app.start();
+  try {
+    const evilPost = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example.com',
+        'Content-Type': 'text/plain',
+      },
+      body: JSON.stringify({ url: 'https://example.com/v.mp4', mode: 'direct' }),
+    });
+    assert.equal(evilPost.status, 403);
+    const jobsRes = await (await fetch(`${baseUrl}/api/jobs`)).json();
+    assert.equal(jobsRes.jobs.length, 0);
+  } finally {
+    await app.stop();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Direct mode forwards Cookie/Referer headers, persists statePath on stop, and resumes cleanly after restart', async () => {
+  // Findings #2 (part B) & #4 (part B) & #8
+  const payload = Buffer.alloc(3 * 1024 * 1024, 0x5a);
+  const mediaSrv = http.createServer((req, res) => {
+    if (req.headers.cookie !== 'sid=secret_cookie' || req.headers.referer !== 'https://site.test/v') {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': String(payload.length), 'Accept-Ranges': 'bytes' });
+      res.end();
+      return;
+    }
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
+    const start = m ? Number(m[1]) : 0;
+    const end = m && m[2] ? Number(m[2]) : payload.length - 1;
+    const slice = payload.subarray(start, end + 1);
+    res.writeHead(206, {
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${payload.length}`,
+      'Content-Length': String(slice.length),
+    });
+    let off = 0;
+    const next = () => {
+      if (res.destroyed || req.destroyed) return;
+      if (off >= slice.length) { res.end(); return; }
+      const n = Math.min(off + 32 * 1024, slice.length);
+      res.write(slice.subarray(off, n));
+      off = n;
+      setTimeout(next, 12);
+    };
+    next();
+  });
+  await new Promise((r) => mediaSrv.listen(0, '127.0.0.1', r));
+  const mediaPort = mediaSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-restart-'));
+  const dataDir = path.join(tmp, 'data');
+  const dlDir = path.join(tmp, 'downloads');
+
+  const app1 = createAppServer({ dataDir, publicDir: tmp, port: 0 });
+  const { baseUrl: url1 } = await app1.start();
+  let jobId;
+  try {
+    await fetch(`${url1}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir, connections: 4 }),
+    });
+    const cap = await fetch(`${url1}/api/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: `http://127.0.0.1:${mediaPort}/auth.mp4`,
+        filename: 'auth.mp4',
+        mode: 'direct',
+        headers: { referer: 'https://site.test/v' },
+        cookies: '# Netscape HTTP Cookie File\n127.0.0.1\tFALSE\t/\tFALSE\t0\tsid\tsecret_cookie\n',
+      }),
+    });
+    assert.equal(cap.status, 201);
+    jobId = (await cap.json()).job.id;
+
+    // Finding #8: cookies must NEVER be exposed in GET /api/jobs
+    const jobsPayload = await (await fetch(`${url1}/api/jobs`)).text();
+    assert.equal(jobsPayload.includes('secret_cookie'), false);
+
+    // Wait until some bytes download and statePath is persisted
+    await waitForJob(url1, jobId, (j) => j.downloadedBytes >= 64 * 1024);
+    await app1.stop();
+
+    // Restart server and verify job is paused with statePath and resumes cleanly
+    const app2 = createAppServer({ dataDir, publicDir: tmp, port: 0 });
+    const { baseUrl: url2 } = await app2.start();
+    try {
+      const jobsAfterRestart = (await (await fetch(`${url2}/api/jobs`)).json()).jobs;
+      const saved = jobsAfterRestart.find((j) => j.id === jobId);
+      assert.equal(saved.status, 'paused');
+      assert.ok(saved.statePath);
+
+      const resRes = await fetch(`${url2}/api/jobs/${jobId}/resume`, { method: 'POST' });
+      assert.equal(resRes.status, 200);
+      const done = await waitForJob(url2, jobId, (j) => j.status === 'completed');
+      const written = await fs.readFile(done.filePath);
+      assert.equal(written.equals(payload), true);
+    } finally {
+      await app2.stop();
+    }
+  } finally {
+    await new Promise((r) => mediaSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Cancelling or deleting paused/in-flight jobs cleans temp files and never resurrects cancelled Colab jobs', async () => {
+  // Findings #9 & #10
+  const cancelledRemoteIds = [];
+  const colabSrv = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer tok_race') {
+      res.writeHead(401); res.end(); return;
+    }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', gpu: 'T4', nvenc: true, drive_mounted: false, free_disk_bytes: 1e10, active_jobs: 0 }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/jobs') {
+      // Slow createJob to test cancel during in-flight createJob
+      await new Promise((r) => setTimeout(r, 80));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'cj_slow_1', status: 'fetching' }));
+      return;
+    }
+    const cm = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(u.pathname);
+    if (cm && req.method === 'POST') {
+      cancelledRemoteIds.push(cm[1]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ cancelled: true }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id: 'cj_slow_1', status: 'fetching', stage_progress: 10 }));
+  });
+  await new Promise((r) => colabSrv.listen(0, '127.0.0.1', r));
+  const colabPort = colabSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-race-'));
+  const dlDir = path.join(tmp, 'downloads');
+  const app = createAppServer({ dataDir: path.join(tmp, 'data'), publicDir: tmp, port: 0, pollIntervalMs: 30 });
+  const { baseUrl } = await app.start();
+  try {
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir }),
+    });
+    await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${colabPort}#tok_race` }),
+    });
+
+    const cap = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/race.mp4', mode: 'colab' }),
+    });
+    const { job } = await cap.json();
+    // Cancel immediately while createJob is still in flight
+    await fetch(`${baseUrl}/api/jobs/${job.id}/cancel`, { method: 'POST' });
+    await new Promise((r) => setTimeout(r, 150));
+
+    const current = (await (await fetch(`${baseUrl}/api/jobs`)).json()).jobs.find((j) => j.id === job.id);
+    assert.equal(current.status, 'cancelled');
+    assert.ok(cancelledRemoteIds.includes('cj_slow_1'));
+
+    // Also verify deleting a paused job cleans up its .part and .colabidm.json files
+    await fs.mkdir(dlDir, { recursive: true });
+    const partFile = path.join(dlDir, 'orphan.mp4.part');
+    const stateFile = path.join(dlDir, 'orphan.mp4.colabidm.json');
+    await fs.writeFile(partFile, 'partial');
+    await fs.writeFile(stateFile, JSON.stringify({ partPath: partFile }));
+    await app.store.upsertJob({ id: 'paused-orphan', filename: 'orphan.mp4', mode: 'direct', status: 'paused', statePath: stateFile });
+    await fetch(`${baseUrl}/api/jobs/paused-orphan`, { method: 'DELETE' });
+    assert.deepEqual(await fs.readdir(dlDir), []);
+  } finally {
+    await app.stop();
+    await new Promise((r) => colabSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Restarting local app resumes polling stored active Colab jobs automatically', async () => {
+  // Finding #14
+  const colab = await createMockColabServer('tok_resume_poll');
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-poll-'));
+  const dataDir = path.join(tmp, 'data');
+  const dlDir = path.join(tmp, 'downloads');
+
+  // Pre-create a job on mock Colab first
+  const created = await (await fetch(`${colab.baseUrl}/api/jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_resume_poll' },
+    body: JSON.stringify({ url: 'https://example.com/a.mp4', filename: 'resumed-colab.mp4', preset: {} }),
+  })).json();
+
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(path.join(dataDir, 'config.json'), JSON.stringify({
+    downloadDir: dlDir,
+    defaultPreset: '1080p_balanced',
+    connections: 4,
+    connectionCode: colab.code,
+    totalBytesSaved: 0,
+    completedCount: 0,
+  }));
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), JSON.stringify([{
+    id: 'stored-colab-1',
+    url: 'https://example.com/a.mp4',
+    filename: 'resumed-colab.mp4',
+    mode: 'colab',
+    status: 'compressing',
+    colabJobId: created.id,
+  }]));
+
+  const app = createAppServer({ dataDir, publicDir: tmp, port: 0, pollIntervalMs: 25 });
+  const { baseUrl } = await app.start();
+  try {
+    const done = await waitForJob(baseUrl, 'stored-colab-1', (j) => j.status === 'completed');
+    assert.equal(done.status, 'completed');
+  } finally {
+    await app.stop();
+    await colab.close();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

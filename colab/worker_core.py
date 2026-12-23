@@ -1,5 +1,7 @@
 import math
+import pathlib
 import re
+import urllib.parse
 from typing import Dict, List, Optional, Tuple
 
 
@@ -113,7 +115,7 @@ def build_ffmpeg_command(
     else:
         cmd += ["-preset", "medium"]
 
-    if target_mb is not None and float(target_mb) > 0:
+    if target_mb is not None and float(target_mb) > 0 and duration_sec and float(duration_sec) > 0:
         v_kbps = compute_target_video_bitrate_kbps(float(target_mb), duration_sec, audio_bitrate)
         maxrate = int(round(v_kbps * 1.25))
         bufsize = int(round(v_kbps * 2.0))
@@ -188,3 +190,28 @@ def parse_cloudflared_url(text: str) -> Optional[str]:
 def format_connection_code(tunnel_url: str, token: str) -> str:
     clean_url = str(tunnel_url).strip().rstrip("/")
     return f"colabidm://{clean_url}#{str(token).strip()}"
+
+
+def build_content_disposition(filename: str) -> str:
+    cleaned = re.sub(r'[\r\n\x00-\x1f"]', "_", str(filename or "video.mp4")).strip() or "video.mp4"
+    ascii_fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '\\"' else "_" for ch in cleaned).strip(" .")
+    if not ascii_fallback:
+        ascii_fallback = "video.mp4"
+    elif not ascii_fallback.lower().endswith(".mp4"):
+        ascii_fallback = f"{ascii_fallback}.mp4"
+    utf8_encoded = urllib.parse.quote(cleaned, safe="")
+    return f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_encoded}'
+
+
+def get_unique_drive_path(drive_dir: pathlib.Path, filename: str) -> pathlib.Path:
+    base_dir = pathlib.Path(drive_dir)
+    base_dir.mkdir(parents=True, exist_ok=True)
+    p = pathlib.Path(filename)
+    stem = p.stem or "video"
+    suffix = p.suffix or ".mp4"
+    candidate = base_dir / f"{stem}{suffix}"
+    counter = 1
+    while candidate.exists():
+        candidate = base_dir / f"{stem} ({counter}){suffix}"
+        counter += 1
+    return candidate

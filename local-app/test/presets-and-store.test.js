@@ -85,9 +85,22 @@ test('sanitizeFilename handles Windows-hostile chars, reserved names, and dedupl
     await fs.writeFile(path.join(tmp, 'video (1).mp4'), 'x');
     const unique2 = await getUniqueFilePath(tmp, 'video.mp4');
     assert.equal(path.basename(unique2), 'video (2).mp4');
+
+    // Finding #6: must also avoid colliding with active/paused .part or .colabidm.json files
+    await fs.writeFile(path.join(tmp, 'video (2).mp4.part'), 'partial');
+    await fs.writeFile(path.join(tmp, 'video (3).mp4.colabidm.json'), '{}');
+    const unique3 = await getUniqueFilePath(tmp, 'video.mp4');
+    assert.equal(path.basename(unique3), 'video (4).mp4');
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
+});
+
+test('sanitizeFilename guards multi-dot Windows reserved names and preserves .mp4 for dotted titles', () => {
+  // Finding #7
+  assert.equal(sanitizeFilename('CON.1.mp4'), '_CON.1.mp4');
+  assert.equal(sanitizeFilename('NUL.test.mp4'), '_NUL.test.mp4');
+  assert.equal(sanitizeFilename('Lecture v1.2'), 'Lecture v1.2.mp4');
 });
 
 test('Store persists config, jobs, and totalBytesSaved across instances', async () => {

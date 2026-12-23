@@ -129,6 +129,8 @@ export class SegmentedDownloader extends EventEmitter {
   constructor() {
     super();
     this.active = new Map();
+    this.probing = new Map();
+    this.reservedPaths = new Set();
     this.knownStatePaths = new Map();
   }
 
@@ -150,12 +152,39 @@ export class SegmentedDownloader extends EventEmitter {
 
     await fs.mkdir(destDir, { recursive: true });
     const safeName = sanitizeFilename(filename || 'video.mp4');
-    const finalPath = await getUniqueFilePath(destDir, safeName);
+    const finalPath = await getUniqueFilePath(destDir, safeName, this.reservedPaths);
+    const reservedKey = finalPath.toLowerCase();
+    this.reservedPaths.add(reservedKey);
+
     const partPath = `${finalPath}.part`;
     const statePath = `${finalPath}.colabidm.json`;
 
-    const masterController = new AbortController();
-    const probe = await probeRemote(url, headers, masterController.signal);
+    const probeCtrl = new AbortController();
+    const probeEntry = { controller: probeCtrl, controlState: 'running' };
+    this.probing.set(id, probeEntry);
+
+    let probe;
+    try {
+      probe = await probeRemote(url, headers, probeCtrl.signal);
+      if (probeEntry.controlState === 'cancelled') {
+        throw new Error('Download cancelled');
+      }
+      if (probeEntry.controlState === 'paused') {
+        throw new Error('Download paused');
+      }
+    } catch (err) {
+      this.reservedPaths.delete(reservedKey);
+      if (probeEntry.controlState === 'cancelled') {
+        throw new Error('Download cancelled');
+      }
+      if (probeEntry.controlState === 'paused') {
+        throw new Error('Download paused');
+      }
+      throw err;
+    } finally {
+      this.probing.delete(id);
+    }
+
     const segments = buildSegments(probe.totalBytes, probe.acceptRanges, connections);
 
     const state = {
@@ -173,6 +202,7 @@ export class SegmentedDownloader extends EventEmitter {
 
     this.knownStatePaths.set(id, statePath);
     await atomicWriteJson(statePath, state);
+    this.emit('started', { id, statePath, finalPath, totalBytes: probe.totalBytes });
     return this._runTask(state, { maxRetries, retryDelayMs });
   }
 
@@ -184,9 +214,12 @@ export class SegmentedDownloader extends EventEmitter {
     const raw = await fs.readFile(statePath, 'utf8');
     const state = JSON.parse(raw);
     if (opts.url) state.url = opts.url;
-    if (opts.headers) state.headers = opts.headers;
+    if (opts.headers && Object.keys(opts.headers).length > 0) {
+      state.headers = { ...(state.headers || {}), ...opts.headers };
+    }
     state.statePath = statePath;
     this.knownStatePaths.set(id, statePath);
+    this.reservedPaths.add(state.finalPath.toLowerCase());
 
     // If server doesn't support ranges, restart from 0 cleanly
     if (!state.acceptRanges) {
@@ -199,6 +232,7 @@ export class SegmentedDownloader extends EventEmitter {
       }];
     }
 
+    this.emit('started', { id, statePath, finalPath: state.finalPath, totalBytes: state.totalBytes });
     return this._runTask(state, {
       maxRetries: opts.maxRetries ?? 5,
       retryDelayMs: opts.retryDelayMs ?? 500,
@@ -206,6 +240,12 @@ export class SegmentedDownloader extends EventEmitter {
   }
 
   async pause(id) {
+    const probeEntry = this.probing.get(id);
+    if (probeEntry) {
+      probeEntry.controlState = 'paused';
+      probeEntry.controller.abort();
+      return;
+    }
     const task = this.active.get(id);
     if (!task) return;
     task.controlState = 'paused';
@@ -214,6 +254,13 @@ export class SegmentedDownloader extends EventEmitter {
   }
 
   async cancel(id) {
+    const probeEntry = this.probing.get(id);
+    if (probeEntry) {
+      probeEntry.controlState = 'cancelled';
+      probeEntry.controller.abort();
+      this.knownStatePaths.delete(id);
+      return;
+    }
     const task = this.active.get(id);
     if (task) {
       task.controlState = 'cancelled';
@@ -365,6 +412,15 @@ export class SegmentedDownloader extends EventEmitter {
               throw new Error(`Empty response body for segment ${seg.index}`);
             }
 
+            // On non-Range retries (or 200 full-body response), server starts at byte 0:
+            // reset cursor and truncate so retries never corrupt .part.
+            if (!useRange || res.status === 200) {
+              seg.current = 0;
+              if (state.segments.length === 1) {
+                await fileHandle.truncate(0);
+              }
+            }
+
             const reader = res.body.getReader();
             while (true) {
               const { done, value } = await reader.read();
@@ -440,7 +496,9 @@ export class SegmentedDownloader extends EventEmitter {
         const err = firstRejected.reason instanceof Error
           ? firstRejected.reason
           : new Error(String(firstRejected.reason));
-        this.emit('error', { id: state.id, error: err.message });
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', { id: state.id, error: err.message });
+        }
         throw err;
       }
 
@@ -474,6 +532,7 @@ export class SegmentedDownloader extends EventEmitter {
         await fileHandle.close().catch(() => {});
       }
       this.active.delete(state.id);
+      this.reservedPaths.delete(state.finalPath.toLowerCase());
       resolveSettled();
     }
   }

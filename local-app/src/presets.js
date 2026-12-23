@@ -43,6 +43,7 @@ export const PRESETS = Object.freeze({
 const ALLOWED_CODECS = new Set(['h265', 'h264']);
 const ALLOWED_AUDIO_BITRATES = new Set(['64k', '96k', '128k', '192k']);
 const PROGRESSIVE_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi']);
+const PRESERVED_FILE_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.mp3', '.m4a', '.aac', '.wav', '.flac', '.ts', '.zip', '.gz', '.zst']);
 const MANIFEST_EXTS = new Set(['.m3u8', '.mpd']);
 const MANIFEST_MIME_SUBSTRINGS = [
   'mpegurl',
@@ -198,12 +199,13 @@ export function sanitizeFilename(rawName, fallbackExt = '.mp4') {
   let stem = parsed.name || 'video';
   let ext = parsed.ext;
 
-  if (!ext || ext.length > 10 || /[^a-zA-Z0-9.]/.test(ext)) {
+  if (!ext || !PRESERVED_FILE_EXTS.has(ext.toLowerCase())) {
     stem = name;
     ext = safeFallbackExt;
   }
 
-  if (WINDOWS_RESERVED.test(stem)) {
+  const firstSegment = stem.split('.')[0];
+  if (WINDOWS_RESERVED.test(firstSegment)) {
     stem = `_${stem}`;
   }
 
@@ -216,7 +218,16 @@ export function sanitizeFilename(rawName, fallbackExt = '.mp4') {
   return `${stem}${ext}`;
 }
 
-export async function getUniqueFilePath(dir, filename) {
+async function pathExists(p) {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getUniqueFilePath(dir, filename, reservedPaths = null) {
   await fs.mkdir(dir, { recursive: true });
   const clean = sanitizeFilename(filename);
   const parsed = path.parse(clean);
@@ -224,12 +235,17 @@ export async function getUniqueFilePath(dir, filename) {
   let counter = 1;
 
   while (true) {
-    try {
-      await fs.access(candidate);
-      candidate = path.join(dir, `${parsed.name} (${counter})${parsed.ext}`);
-      counter += 1;
-    } catch {
+    const lower = candidate.toLowerCase();
+    const taken =
+      (reservedPaths && reservedPaths.has(lower)) ||
+      (await pathExists(candidate)) ||
+      (await pathExists(`${candidate}.part`)) ||
+      (await pathExists(`${candidate}.colabidm.json`));
+
+    if (!taken) {
       return candidate;
     }
+    candidate = path.join(dir, `${parsed.name} (${counter})${parsed.ext}`);
+    counter += 1;
   }
 }
