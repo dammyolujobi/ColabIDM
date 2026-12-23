@@ -92,10 +92,18 @@ export class ColabClient {
       if (err.name === 'AbortError') {
         throw new ColabError('Colab request timed out', { statusCode: 504, code: 'TIMEOUT' });
       }
-      throw new ColabError(`Unable to reach Colab worker: ${err.message}`, {
-        statusCode: 502,
-        code: 'UNREACHABLE',
-      });
+      const causeCode = err.cause?.code || '';
+      const causeMsg = err.cause?.message || err.message;
+      if (causeCode === 'ENOTFOUND') {
+        throw new ColabError(
+          `DNS lookup failed (ENOTFOUND) for tunnel host — wait 10s for Cloudflare DNS or run "ipconfig /flushdns" if Windows cached an old lookup.`,
+          { statusCode: 502, code: 'DNS_NOT_FOUND' },
+        );
+      }
+      throw new ColabError(
+        `Unable to reach Colab worker${causeCode ? ` (${causeCode})` : ''}: ${causeMsg}`,
+        { statusCode: 502, code: 'UNREACHABLE' },
+      );
     } finally {
       clearTimeout(timer);
     }

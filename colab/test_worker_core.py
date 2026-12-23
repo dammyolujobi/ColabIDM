@@ -165,6 +165,10 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("killpg", all_source)
         # Never return a compressed file larger than the original source
         self.assertIn("out_size >= orig_size", all_source)
+        # Reliable Cloudflare tunnel startup on Colab: HTTP/2 + live self-check before printing code
+        self.assertIn("--protocol", all_source)
+        self.assertIn("http2", all_source)
+        self.assertIn("Waiting for Cloudflare tunnel DNS", all_source)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1

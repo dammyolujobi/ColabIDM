@@ -202,6 +202,16 @@ test('Connect & health rejects bad codes/tokens and accepts valid Colab Connecti
     assert.equal(body.colab.connected, true);
     assert.equal(body.colab.gpu, 'Tesla T4');
     assert.equal(body.colab.drive_mounted, true);
+
+    // Unreachable host should include underlying cause code (not bare "fetch failed")
+    const dnsFail = await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: 'colabidm://https://nonexistent-host-99999.invalid#tok12345' }),
+    });
+    assert.equal(dnsFail.status, 502);
+    const dnsJson = await dnsFail.json();
+    assert.match(dnsJson.error, /ENOTFOUND|DNS/i);
   } finally {
     await app.stop();
     await colab.close();
