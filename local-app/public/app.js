@@ -236,7 +236,22 @@ function renderJobs() {
     return;
   }
 
-  el.jobList.innerHTML = filtered.map((job) => {
+  const existingCards = new Map();
+  el.jobList.querySelectorAll('article.job-card[data-job-id]').forEach((node) => {
+    existingCards.set(node.dataset.jobId, node);
+  });
+  const emptyNode = el.jobList.querySelector('.empty-state');
+  if (emptyNode) emptyNode.remove();
+
+  const visibleIds = new Set(filtered.map((j) => j.id));
+  for (const [id, node] of existingCards.entries()) {
+    if (!visibleIds.has(id)) {
+      node.remove();
+      existingCards.delete(id);
+    }
+  }
+
+  filtered.forEach((job, index) => {
     const pct = Math.max(0, Math.min(100, Number(job.stageProgress) || 0));
     const savingsText = formatSavings(job.originalBytes, job.outputBytes);
     const sizeText = job.originalBytes && job.outputBytes
@@ -261,70 +276,114 @@ function renderJobs() {
     const segs = Array.isArray(job.segments) ? job.segments : [];
     const showSegToggle = segs.length > 1;
     const isSegExpanded = state.expandedSegments.has(job.id);
-    const segBarsHtml = showSegToggle && isSegExpanded
-      ? `<div class="segments-grid">${segs.map((s) => {
+    const sig = `${job.status}|${Boolean(job.statePath)}|${Boolean(job.filePath)}|${job.error || ''}|${showSegToggle ? segs.length : 0}|${isSegExpanded}|${job.drivePath || ''}|${job.filename}`;
+
+    let card = existingCards.get(job.id);
+    if (card && card.dataset.sig === sig) {
+      // Patch live progress/stats in-place so buttons are never destroyed mid-click
+      const fill = card.querySelector('.progress-fill');
+      if (fill) fill.style.width = `${pct}%`;
+      const stats = card.querySelector('.progress-stats');
+      if (stats) stats.textContent = `${pct}%${speedPart ? ` • ${speedPart}` : ''}`;
+      const sizeEl = card.querySelector('.job-size');
+      if (sizeEl) {
+        sizeEl.textContent = sizeText;
+        sizeEl.hidden = !sizeText;
+      }
+      const savingsEl = card.querySelector('.savings-chip');
+      if (savingsEl) {
+        savingsEl.textContent = savingsText;
+        savingsEl.hidden = !savingsText;
+      }
+      if (showSegToggle && isSegExpanded) {
+        const fills = card.querySelectorAll('.seg-fill');
+        segs.forEach((s, i) => {
+          if (!fills[i]) return;
           const total = Math.max(1, s.end - s.start + 1);
           const done = Math.max(0, Math.min(total, s.current - s.start));
-          const sp = Math.round((done / total) * 100);
-          return `<div class="seg-track" title="Chunk ${s.index + 1}: ${sp}%"><div class="seg-fill" style="width:${sp}%"></div></div>`;
-        }).join('')}</div>`
-      : '';
+          fills[i].style.width = `${Math.round((done / total) * 100)}%`;
+        });
+      }
+    } else {
+      const segBarsHtml = showSegToggle && isSegExpanded
+        ? `<div class="segments-grid">${segs.map((s) => {
+            const total = Math.max(1, s.end - s.start + 1);
+            const done = Math.max(0, Math.min(total, s.current - s.start));
+            const sp = Math.round((done / total) * 100);
+            return `<div class="seg-track" title="Chunk ${s.index + 1}: ${sp}%"><div class="seg-fill" style="width:${sp}%"></div></div>`;
+          }).join('')}</div>`
+        : '';
 
-    const actions = [];
-    if (job.status === 'downloading') {
-      actions.push(`<button class="btn btn-ghost btn-sm" data-action="pause" data-id="${escapeHtml(job.id)}">Pause</button>`);
-    }
-    if ((job.status === 'paused' || job.status === 'failed') && job.statePath) {
-      actions.push(`<button class="btn btn-primary btn-sm" data-action="resume" data-id="${escapeHtml(job.id)}">Resume</button>`);
-    }
-    if (['queued', 'fetching', 'compressing', 'downloading'].includes(job.status)) {
-      actions.push(`<button class="btn btn-danger btn-sm" data-action="cancel" data-id="${escapeHtml(job.id)}">Cancel</button>`);
-    }
-    if (job.status === 'failed' || job.status === 'cancelled') {
-      actions.push(`<button class="btn btn-primary btn-sm" data-action="retry" data-id="${escapeHtml(job.id)}">Retry</button>`);
-    }
-    if (job.status === 'completed' && job.filePath) {
-      actions.push(`<button class="btn btn-primary btn-sm" data-action="open-folder" data-id="${escapeHtml(job.id)}">Open Folder</button>`);
-    }
-    if (showSegToggle) {
-      actions.push(`<button class="btn btn-ghost btn-sm" data-action="toggle-segs" data-id="${escapeHtml(job.id)}">${isSegExpanded ? 'Hide Chunks' : `Chunks (${segs.length})`}</button>`);
-    }
-    if (['completed', 'failed', 'cancelled', 'paused'].includes(job.status)) {
-      actions.push(`<button class="btn btn-ghost btn-sm" data-action="delete" data-id="${escapeHtml(job.id)}">Remove</button>`);
-    }
+      const actions = [];
+      if (job.status === 'downloading') {
+        actions.push(`<button class="btn btn-ghost btn-sm" data-action="pause" data-id="${escapeHtml(job.id)}">Pause</button>`);
+      }
+      if ((job.status === 'paused' || job.status === 'failed') && job.statePath) {
+        actions.push(`<button class="btn btn-primary btn-sm" data-action="resume" data-id="${escapeHtml(job.id)}">Resume</button>`);
+      }
+      if (['queued', 'fetching', 'compressing', 'downloading'].includes(job.status)) {
+        actions.push(`<button class="btn btn-danger btn-sm" data-action="cancel" data-id="${escapeHtml(job.id)}">Cancel</button>`);
+      }
+      if (job.status === 'failed' || job.status === 'cancelled') {
+        actions.push(`<button class="btn btn-primary btn-sm" data-action="retry" data-id="${escapeHtml(job.id)}">Retry</button>`);
+      }
+      if (job.status === 'completed' && job.filePath) {
+        actions.push(`<button class="btn btn-primary btn-sm" data-action="open-folder" data-id="${escapeHtml(job.id)}">Open Folder</button>`);
+      }
+      if (showSegToggle) {
+        actions.push(`<button class="btn btn-ghost btn-sm" data-action="toggle-segs" data-id="${escapeHtml(job.id)}">${isSegExpanded ? 'Hide Chunks' : `Chunks (${segs.length})`}</button>`);
+      }
+      if (['completed', 'failed', 'cancelled', 'paused'].includes(job.status)) {
+        actions.push(`<button class="btn btn-ghost btn-sm" data-action="delete" data-id="${escapeHtml(job.id)}">Remove</button>`);
+      }
 
-    const presetLabel = job.mode === 'direct' ? 'Direct' : (job.preset?.label || 'Colab');
-    const driveBadge = job.drivePath ? `<span class="badge">Drive Copy</span>` : '';
+      const presetLabel = job.mode === 'direct' ? 'Direct' : (job.preset?.label || 'Colab');
+      const driveBadge = job.drivePath ? `<span class="badge">Drive Copy</span>` : '';
 
-    return `
-      <article class="job-card" data-job-id="${escapeHtml(job.id)}">
-        <div class="job-top">
-          <div class="job-title-wrap">
-            <div class="job-filename" title="${escapeHtml(job.filename)}">${escapeHtml(job.filename)}</div>
-            <div class="job-meta">
-              <span class="badge badge-${escapeHtml(job.status)}">${escapeHtml(stageBadgeText(job))}</span>
-              <span>${escapeHtml(job.domain || '')}</span>
-              <span class="badge">${escapeHtml(presetLabel)}</span>
-              ${driveBadge}
-              ${sizeText ? `<span>${escapeHtml(sizeText)}</span>` : ''}
-              ${savingsText ? `<span class="savings-chip">${escapeHtml(savingsText)}</span>` : ''}
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = `
+        <article class="job-card" data-job-id="${escapeHtml(job.id)}" data-sig="${escapeHtml(sig)}">
+          <div class="job-top">
+            <div class="job-title-wrap">
+              <div class="job-filename" title="${escapeHtml(job.filename)}">${escapeHtml(job.filename)}</div>
+              <div class="job-meta">
+                <span class="badge badge-${escapeHtml(job.status)}">${escapeHtml(stageBadgeText(job))}</span>
+                <span>${escapeHtml(job.domain || '')}</span>
+                <span class="badge">${escapeHtml(presetLabel)}</span>
+                ${driveBadge}
+                <span class="job-size"${sizeText ? '' : ' hidden'}>${escapeHtml(sizeText)}</span>
+                <span class="savings-chip"${savingsText ? '' : ' hidden'}>${escapeHtml(savingsText)}</span>
+              </div>
             </div>
+            <div class="job-actions">${actions.join('')}</div>
           </div>
-          <div class="job-actions">${actions.join('')}</div>
-        </div>
 
-        <div class="progress-row">
-          <div class="progress-track">
-            <div class="progress-fill stage-${escapeHtml(job.status)}" style="width:${pct}%"></div>
+          <div class="progress-row">
+            <div class="progress-track">
+              <div class="progress-fill stage-${escapeHtml(job.status)}" style="width:${pct}%"></div>
+            </div>
+            <div class="progress-stats">${pct}%${speedPart ? ` • ${escapeHtml(speedPart)}` : ''}</div>
           </div>
-          <div class="progress-stats">${pct}%${speedPart ? ` • ${escapeHtml(speedPart)}` : ''}</div>
-        </div>
 
-        ${segBarsHtml}
-        ${job.error ? `<div class="job-error">${escapeHtml(job.error)}</div>` : ''}
-      </article>
-    `;
-  }).join('');
+          ${segBarsHtml}
+          ${job.error ? `<div class="job-error">${escapeHtml(job.error)}</div>` : ''}
+        </article>
+      `;
+      const newCard = wrapper.firstElementChild;
+      if (card) {
+        card.replaceWith(newCard);
+      } else {
+        el.jobList.appendChild(newCard);
+      }
+      card = newCard;
+      existingCards.set(job.id, card);
+    }
+
+    const currentAtIdx = el.jobList.children[index];
+    if (currentAtIdx !== card) {
+      el.jobList.insertBefore(card, currentAtIdx || null);
+    }
+  });
 }
 
 function updateDirectModeAvailability() {

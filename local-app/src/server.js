@@ -268,7 +268,8 @@ export function createAppServer({
       try {
         const result = await downloadStart;
         transientCookies.delete(job.id);
-        let latest = store.getJob(job.id) || job;
+        let latest = store.getJob(job.id);
+        if (!latest) return;
         const wireBytes = result.totalBytes;
         let finalFilePath = result.filePath;
         let unpackedBytes = wireBytes;
@@ -338,7 +339,8 @@ export function createAppServer({
           colab.deleteJob(completed.colabJobId).catch(() => {});
         }
       } catch (err) {
-        const latest = store.getJob(job.id) || job;
+        const latest = store.getJob(job.id);
+        if (!latest) return;
         if (/paused/i.test(err.message)) {
           const statePath = downloader.knownStatePaths.get(job.id) || latest.statePath || null;
           await saveAndBroadcastJob({
