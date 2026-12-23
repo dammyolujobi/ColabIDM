@@ -190,6 +190,27 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'capture-current-page') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url || !/^https?:\/\//i.test(tab.url)) return;
+  try {
+    const job = await sendCaptureToLocalApp({
+      url: tab.url,
+      filename: tab.title ? `${tab.title}.mp4` : undefined,
+      mode: 'colab',
+      headers: { referer: tab.url },
+      cookieUrl: tab.url,
+    });
+    notify('ColabIDM — Queued (Alt+Shift+D)', `Compressing & downloading "${job.filename}"`);
+  } catch (err) {
+    notify(
+      'ColabIDM — Could Not Queue',
+      err.message.includes('fetch') ? 'Local app is offline. Run start-colab-idm.bat first.' : err.message,
+    );
+  }
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'GET_TAB_MEDIA') {
     getTabMedia(msg.tabId).then((items) => sendResponse({ items }));

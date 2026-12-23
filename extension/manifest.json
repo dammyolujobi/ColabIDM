@@ -32,5 +32,13 @@
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
+  },
+  "commands": {
+    "capture-current-page": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Compress & Download the active tab immediately with ColabIDM"
+    }
   }
 }

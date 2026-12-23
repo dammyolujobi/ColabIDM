@@ -151,6 +151,7 @@ export function createAppServer({
   host = '127.0.0.1',
   port = 8765,
   pollIntervalMs = 1200,
+  reconnectIntervalMs = 10000,
   openFolderFn = defaultOpenFolder,
 } = {}) {
   const store = new Store(dataDir);
@@ -161,6 +162,8 @@ export function createAppServer({
   const activeDownloadPromises = new Set();
   const transientCookies = new Map();
   let pollTimer = null;
+  let reconnectTimer = null;
+  let reconnecting = false;
   let polling = false;
 
   let colabStatus = {
@@ -613,6 +616,44 @@ export function createAppServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/jobs/retry-failed') {
+        const failedJobs = store.listJobs().filter((j) => j.status === 'failed');
+        const retriedJobs = [];
+        for (const job of failedJobs) {
+          await cleanupJobTempFiles(job);
+          if (job.mode === 'colab') {
+            if (!colab.isConfigured()) continue;
+            const retried = await saveAndBroadcastJob({
+              ...job,
+              status: 'queued',
+              stageProgress: 0,
+              colabJobId: null,
+              error: null,
+              segments: [],
+              statePath: null,
+            });
+            retriedJobs.push(sanitizeJobForClient(retried));
+            startColabJob(retried);
+          } else {
+            const retried = await saveAndBroadcastJob({
+              ...job,
+              status: 'downloading',
+              stageProgress: 0,
+              error: null,
+              segments: [],
+              statePath: null,
+            });
+            retriedJobs.push(sanitizeJobForClient(retried));
+            const directHeaders = {};
+            if (job.headers?.referer) directHeaders.Referer = job.headers.referer;
+            if (job.headers?.user_agent) directHeaders['User-Agent'] = job.headers.user_agent;
+            runLocalDownload(retried, { url: job.url, headers: directHeaders });
+          }
+        }
+        sendJson(res, 200, { retried: retriedJobs.length, jobs: retriedJobs }, corsOrigin);
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/capture') {
         const body = await readJsonBody(req);
         const rawUrl = String(body.url || '').trim();
@@ -907,6 +948,26 @@ export function createAppServer({
       ensurePolling();
     }
 
+    // Background auto-reconnect when Colab is offline (instant reconnect with static ngrok domain!)
+    if (reconnectIntervalMs > 0) {
+      reconnectTimer = setInterval(async () => {
+        if (reconnecting || !colab.isConfigured() || colabStatus.connected) return;
+        reconnecting = true;
+        try {
+          await refreshColabHealth();
+          broadcast('status', getStatusPayload());
+          const hasStoredColab = store.listJobs().some(
+            (j) => j.mode === 'colab' && COLAB_ACTIVE_STATUSES.has(j.status) && j.colabJobId,
+          );
+          if (hasStoredColab) ensurePolling();
+        } catch {
+          // Still offline; try again next interval
+        } finally {
+          reconnecting = false;
+        }
+      }, reconnectIntervalMs);
+    }
+
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, resolve);
@@ -924,6 +985,10 @@ export function createAppServer({
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+    if (reconnectTimer) {
+      clearInterval(reconnectTimer);
+      reconnectTimer = null;
     }
     for (const id of Array.from(downloader.probing.keys())) {
       await downloader.pause(id).catch(() => {});

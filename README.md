@@ -29,8 +29,22 @@ Download large 4K videos from almost any website without burning your personal i
 
 ---
 
+## Zero-Copy-Paste Permanent Setup *(Recommended — 1 minute, one-time)*
+1. **Free permanent ngrok domain:** Open [dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains) and claim your 1 free static domain (e.g. `my-colabidm.ngrok-free.app`).
+2. **Save Colab Secrets (🔑 left sidebar in Google Colab):** Add these 3 secrets and toggle **Notebook access** ON:
+   - `NGROK_AUTHTOKEN` — your token from [dashboard.ngrok.com/get-started/your-authtoken](https://dashboard.ngrok.com/get-started/your-authtoken)
+   - `NGROK_DOMAIN` — your free static domain (e.g. `my-colabidm.ngrok-free.app`)
+   - `COLABIDM_TOKEN` — any password you choose (e.g. `mySecretColabKey_2026`)
+3. **Save your Notebook URL in ColabIDM Settings:** Paste your Colab notebook URL so the **Wake Colab ↗** button appears in both the dashboard and browser extension.
+4. **Silent Windows Auto-Start:** Double-click **`install-autostart.bat`** so ColabIDM always runs silently in the background on Windows login (undo anytime with `uninstall-autostart.bat`).
+5. **Instant Keyboard Shortcut:** Press **`Alt+Shift+D`** on any video page to compress & download immediately without even opening the extension popup!
+
+---
+
 ## Presets & Tips
-- **1080p Balanced (Default):** H.265 (`hevc_nvenc`, CQ 26, AAC 128k) — typically cuts 4K files by **75%–95%**.
+- **4K Compressed (2160p) / 1440p 2K Compressed:** Keeps full 4K or 2K resolution with H.265 + spatial AQ.
+- **1080p Sharp (High Quality):** Best for YouTube/screen recordings with crisp small text (~30%–45% savings).
+- **1080p Balanced (Default):** H.265 (`hevc_nvenc`, spatial AQ, AAC 96k) — typically cuts files by **50%–90%**.
 - **720p Data Saver / 480p Ultra-Light:** Best when on strict mobile data caps.
 - **1080p Compatible (H.264):** Plays on older TVs and built-in Windows Media Player without needing the HEVC extension.
 - **Direct (No Colab):** Available for small direct `.mp4`/`.mkv`/`.webm`/`.mov` files to use ColabIDM as a regular fast multi-stream downloader even when Colab isn't open.

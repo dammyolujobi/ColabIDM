@@ -24,6 +24,10 @@
           <span id="colabStatusText">Colab Disconnected</span>
         </button>
 
+        <button id="wakeColabBtn" class="btn btn-ghost btn-sm" type="button" hidden title="Open your Google Colab notebook">
+          Wake Colab ↗
+        </button>
+
         <div id="dataSavedBadge" class="pill pill-saved" title="Total internet data saved by cloud compression">
           <span>Saved</span>
           <strong id="dataSavedValue">0 B</strong>
@@ -41,7 +45,10 @@
           <button class="tab" data-filter="active" type="button">Active</button>
           <button class="tab" data-filter="completed" type="button">Completed</button>
         </div>
-        <div class="toolbar-meta" id="toolbarMeta">0 downloads</div>
+        <div class="toolbar-right">
+          <button id="retryAllFailedBtn" class="btn btn-ghost btn-sm" type="button" hidden>Retry All Failed</button>
+          <div class="toolbar-meta" id="toolbarMeta">0 downloads</div>
+        </div>
       </div>
 
       <section id="jobList" class="job-list" aria-live="polite"></section>
@@ -192,6 +199,11 @@
             <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
             <option value="1080p_compatible">1080p Compatible (H.264)</option>
           </select>
+        </label>
+
+        <label class="field">
+          <span>Colab Notebook URL (optional — enables 1-click "Wake Colab" button)</span>
+          <input id="settingNotebookUrl" type="url" placeholder="https://colab.research.google.com/drive/..." />
         </label>
 
         <label class="field">

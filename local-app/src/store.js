@@ -27,6 +27,7 @@ export class Store {
       defaultPreset: '1080p_balanced',
       connections: 8,
       connectionCode: '',
+      colabNotebookUrl: '',
       totalBytesSaved: 0,
       completedCount: 0,
     };
@@ -92,6 +93,9 @@ export class Store {
     }
     if (patch.connectionCode !== undefined) {
       next.connectionCode = String(patch.connectionCode || '').trim();
+    }
+    if (patch.colabNotebookUrl !== undefined) {
+      next.colabNotebookUrl = String(patch.colabNotebookUrl || '').trim();
     }
     this.config = next;
     await this._enqueue(() => atomicWriteJson(this.configPath, this.config));

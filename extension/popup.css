@@ -41,6 +41,11 @@ body {
   font-size: 13px;
 }
 
+.header-btns {
+  display: flex;
+  gap: 5px;
+}
+
 .btn-link {
   border: 1px solid #253147;
   background: #1a2333;

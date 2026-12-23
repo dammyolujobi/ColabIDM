@@ -13,6 +13,8 @@ const state = {
 const el = {
   colabStatusPill: document.getElementById('colabStatusPill'),
   colabStatusText: document.getElementById('colabStatusText'),
+  wakeColabBtn: document.getElementById('wakeColabBtn'),
+  retryAllFailedBtn: document.getElementById('retryAllFailedBtn'),
   dataSavedValue: document.getElementById('dataSavedValue'),
   jobList: document.getElementById('jobList'),
   toolbarMeta: document.getElementById('toolbarMeta'),
@@ -44,6 +46,7 @@ const el = {
   settingsForm: document.getElementById('settingsForm'),
   settingDownloadDir: document.getElementById('settingDownloadDir'),
   settingDefaultPreset: document.getElementById('settingDefaultPreset'),
+  settingNotebookUrl: document.getElementById('settingNotebookUrl'),
   settingConnections: document.getElementById('settingConnections'),
   connectionsVal: document.getElementById('connectionsVal'),
   settingsError: document.getElementById('settingsError'),
@@ -100,6 +103,12 @@ function renderStatus() {
     el.colabStatusText.textContent = 'Colab Disconnected — Click to Connect';
   }
 
+  if (config.colabNotebookUrl) {
+    el.wakeColabBtn.hidden = false;
+  } else {
+    el.wakeColabBtn.hidden = true;
+  }
+
   // Gate Google Drive checkbox on drive_mounted
   if (colab.connected && colab.drive_mounted) {
     el.saveToDriveCheck.disabled = false;
@@ -143,6 +152,13 @@ function renderJobs() {
   });
 
   el.toolbarMeta.textContent = `${filtered.length} download${filtered.length === 1 ? '' : 's'}`;
+  const failedCount = all.filter((j) => j.status === 'failed').length;
+  if (failedCount > 0) {
+    el.retryAllFailedBtn.hidden = false;
+    el.retryAllFailedBtn.textContent = `Retry All Failed (${failedCount})`;
+  } else {
+    el.retryAllFailedBtn.hidden = true;
+  }
 
   if (filtered.length === 0) {
     el.jobList.innerHTML = `
@@ -374,12 +390,26 @@ el.addUrlForm.addEventListener('submit', async (e) => {
   }
 });
 
+el.wakeColabBtn.addEventListener('click', () => {
+  const url = state.status?.config?.colabNotebookUrl || 'https://colab.research.google.com';
+  window.open(url, '_blank', 'noopener');
+});
+
+el.retryAllFailedBtn.addEventListener('click', async () => {
+  try {
+    await api('POST', '/api/jobs/retry-failed');
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
 document.getElementById('openSettingsBtn').addEventListener('click', () => {
   el.settingsError.hidden = true;
   const cfg = state.status?.config;
   if (cfg) {
     el.settingDownloadDir.value = cfg.downloadDir || '';
     el.settingDefaultPreset.value = cfg.defaultPreset || '1080p_balanced';
+    el.settingNotebookUrl.value = cfg.colabNotebookUrl || '';
     el.settingConnections.value = String(cfg.connections || 8);
     el.connectionsVal.textContent = String(cfg.connections || 8);
   }
@@ -397,6 +427,7 @@ el.settingsForm.addEventListener('submit', async (e) => {
     const data = await api('PUT', '/api/settings', {
       downloadDir: el.settingDownloadDir.value.trim(),
       defaultPreset: el.settingDefaultPreset.value,
+      colabNotebookUrl: el.settingNotebookUrl.value.trim(),
       connections: Number(el.settingConnections.value),
     });
     state.status = data;

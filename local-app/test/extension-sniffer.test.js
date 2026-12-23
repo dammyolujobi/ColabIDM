@@ -133,4 +133,8 @@ test('Finding #12: Content-Range sizing, cookie merging, extraHeaders, and Direc
 
   const popupSrc = await fs.readFile(path.join(extDir, 'popup.js'), 'utf8');
   assert.match(popupSrc, /item\.kind/);
+  assert.match(popupSrc, /wakeColabBtn/);
+
+  const manifest = JSON.parse(await fs.readFile(path.join(extDir, 'manifest.json'), 'utf8'));
+  assert.ok(manifest.commands?.['capture-current-page']?.suggested_key);
 });

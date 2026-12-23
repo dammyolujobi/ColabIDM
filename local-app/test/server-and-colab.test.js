@@ -771,3 +771,72 @@ test('ColabClient summarizes HTML tunnel error pages instead of dumping raw HTML
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Auto-reconnect restores Colab connection automatically and Retry All Failed retries failed jobs', async () => {
+  const colab = await createMockColabServer('fixed_tok_99');
+  colab.setOffline(true);
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-autoreconn-'));
+  const dataDir = path.join(tmp, 'data');
+  const dlDir = path.join(tmp, 'downloads');
+
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(path.join(dataDir, 'config.json'), JSON.stringify({
+    downloadDir: dlDir,
+    defaultPreset: '1080p_balanced',
+    connections: 4,
+    connectionCode: colab.code,
+    colabNotebookUrl: 'https://colab.research.google.com/drive/test123',
+    totalBytesSaved: 0,
+    completedCount: 0,
+  }));
+  await fs.writeFile(path.join(dataDir, 'jobs.json'), JSON.stringify([{
+    id: 'failed-job-1',
+    url: 'https://example.com/a.mp4',
+    filename: 'retry-me.mp4',
+    mode: 'colab',
+    preset: { id: '1080p_balanced', max_height: 1080, codec: 'h265', quality: 28, audio_bitrate: '96k', target_mb: null },
+    status: 'failed',
+    error: 'Colab disconnected',
+  }]));
+
+  const app = createAppServer({
+    dataDir,
+    publicDir: tmp,
+    port: 0,
+    pollIntervalMs: 25,
+    reconnectIntervalMs: 40,
+  });
+  const { baseUrl } = await app.start();
+  try {
+    const initial = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(initial.colab.connected, false);
+    assert.equal(initial.config.colabNotebookUrl, 'https://colab.research.google.com/drive/test123');
+
+    // Bring Colab back online — local app must auto-reconnect without any manual Connect call!
+    colab.setOffline(false);
+    const deadline = Date.now() + 2000;
+    let reconnected = false;
+    while (Date.now() < deadline) {
+      const st = await (await fetch(`${baseUrl}/api/status`)).json();
+      if (st.colab.connected) {
+        reconnected = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(reconnected, true, 'Expected background auto-reconnect to flip colab.connected=true');
+
+    // Trigger Retry All Failed
+    const retryRes = await fetch(`${baseUrl}/api/jobs/retry-failed`, { method: 'POST' });
+    assert.equal(retryRes.status, 200);
+    const retryData = await retryRes.json();
+    assert.equal(retryData.retried, 1);
+
+    const done = await waitForJob(baseUrl, 'failed-job-1', (j) => j.status === 'completed');
+    assert.equal(done.status, 'completed');
+  } finally {
+    await app.stop();
+    await colab.close();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

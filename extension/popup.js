@@ -2,6 +2,7 @@ const LOCAL_APP_URL = 'http://127.0.0.1:8765';
 
 const el = {
   openDashboardBtn: document.getElementById('openDashboardBtn'),
+  wakeColabBtn: document.getElementById('wakeColabBtn'),
   appStatus: document.getElementById('appStatus'),
   colabStatus: document.getElementById('colabStatus'),
   offlineNotice: document.getElementById('offlineNotice'),
@@ -15,6 +16,7 @@ const el = {
 
 let activeTab = null;
 let appOnline = false;
+let colabNotebookUrl = 'https://colab.research.google.com';
 let detectedItems = [];
 
 function formatSize(bytes) {
@@ -124,12 +126,15 @@ async function init() {
     el.capturePageBtn.disabled = false;
 
     el.colabStatus.hidden = false;
+    colabNotebookUrl = data.config?.colabNotebookUrl || 'https://colab.research.google.com';
     if (data.colab?.connected) {
       el.colabStatus.textContent = `Colab Connected • ${data.colab.gpu || 'CPU'}`;
       el.colabStatus.className = 'status-pill online';
+      el.wakeColabBtn.hidden = !data.config?.colabNotebookUrl;
     } else {
       el.colabStatus.textContent = 'Colab Disconnected';
       el.colabStatus.className = 'status-pill offline';
+      el.wakeColabBtn.hidden = false;
     }
 
     if (data.config?.defaultPreset && data.config.defaultPreset !== 'custom') {
@@ -153,6 +158,10 @@ async function init() {
 
 el.openDashboardBtn.addEventListener('click', () => {
   chrome.tabs.create({ url: LOCAL_APP_URL });
+});
+
+el.wakeColabBtn.addEventListener('click', () => {
+  chrome.tabs.create({ url: colabNotebookUrl });
 });
 
 el.capturePageBtn.addEventListener('click', () => {
