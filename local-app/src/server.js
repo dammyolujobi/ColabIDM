@@ -427,10 +427,13 @@ export function createAppServer({
               speedText: '',
               error: null,
             });
-            const dlUrl = colab.getDownloadUrl(dlJob.colabJobId);
+            const dlUrl = remote.download_url || colab.getDownloadUrl(dlJob.colabJobId);
+            const dlHeaders = remote.download_headers && typeof remote.download_headers === 'object'
+              ? remote.download_headers
+              : colab.getAuthHeaders();
             runLocalDownload(dlJob, {
               url: dlUrl,
-              headers: colab.getAuthHeaders(),
+              headers: dlHeaders,
             });
             continue;
           }
@@ -728,8 +731,17 @@ export function createAppServer({
           }
           const resumed = await saveAndBroadcastJob({ ...job, status: 'downloading', error: null });
           sendJson(res, 200, { job: sanitizeJobForClient(resumed) }, corsOrigin);
-          const dlUrl = job.mode === 'colab' && job.colabJobId ? colab.getDownloadUrl(job.colabJobId) : job.url;
-          const headers = job.mode === 'colab' ? colab.getAuthHeaders() : undefined;
+          let dlUrl = job.mode === 'colab' && job.colabJobId ? colab.getDownloadUrl(job.colabJobId) : job.url;
+          let headers = job.mode === 'colab' ? colab.getAuthHeaders() : undefined;
+          if (job.mode === 'colab' && job.colabJobId && colab.isConfigured()) {
+            try {
+              const remote = await colab.getJob(job.colabJobId);
+              if (remote?.download_url) dlUrl = remote.download_url;
+              if (remote?.download_headers) headers = remote.download_headers;
+            } catch {
+              // Fall back to saved URL / tunnel
+            }
+          }
           runLocalDownload(resumed, { url: dlUrl, headers, resumeStatePath: job.statePath });
           return;
         }

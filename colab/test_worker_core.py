@@ -176,6 +176,13 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("--protocol", all_source)
         self.assertIn("http2", all_source)
         self.assertIn("TUNNEL_PROVIDER", all_source)
+        # Fast Google Drive CDN data-plane transfer for full IDM download speed
+        self.assertIn("FAST_DRIVE_TRANSFER = True", all_source)
+        self.assertIn("authenticate_user", all_source)
+        self.assertIn("MediaFileUpload", all_source)
+        self.assertIn("googleapis.com/drive/v3/files/", all_source)
+        self.assertIn("download_url", all_source)
+        self.assertIn("download_headers", all_source)
 
     def test_build_content_disposition_handles_unicode_and_control_chars(self):
         # Finding #1

@@ -642,3 +642,106 @@ test('Restarting local app resumes polling stored active Colab jobs automaticall
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Colab ready job uses external fast download_url and download_headers (e.g. Google Drive CDN) without leaking token', async () => {
+  const cdnPayload = Buffer.alloc(128 * 1024, 0x77);
+  let cdnRequests = 0;
+  const cdnSrv = http.createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer gdrive_fast_token_xyz') {
+      res.writeHead(401);
+      res.end('Unauthorized');
+      return;
+    }
+    cdnRequests += 1;
+    const hdrs = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': String(cdnPayload.length) };
+    if (req.method === 'HEAD') {
+      res.writeHead(200, hdrs);
+      res.end();
+      return;
+    }
+    res.writeHead(200, hdrs);
+    res.end(cdnPayload);
+  });
+  await new Promise((r) => cdnSrv.listen(0, '127.0.0.1', r));
+  const cdnUrl = `http://127.0.0.1:${cdnSrv.address().port}/drive/v3/files/abc123?alt=media`;
+
+  let tunnelDownloadCalled = false;
+  const colabSrv = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer tok_cdn') {
+      res.writeHead(401); res.end(); return;
+    }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', gpu: 'Tesla T4', nvenc: true, drive_mounted: true, free_disk_bytes: 1e10, active_jobs: 0 }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/jobs') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'cj_cdn_1', status: 'queued' }));
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/cj_cdn_1') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'cj_cdn_1',
+        status: 'ready',
+        stage_progress: 100,
+        original_bytes: 500_000,
+        output_bytes: cdnPayload.length,
+        filename: 'fast-cdn.mp4',
+        download_url: cdnUrl,
+        download_headers: { Authorization: 'Bearer gdrive_fast_token_xyz' },
+      }));
+      return;
+    }
+    if (u.pathname.endsWith('/download')) {
+      tunnelDownloadCalled = true;
+      res.writeHead(500); res.end(); return;
+    }
+    if (req.method === 'DELETE') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ deleted: true }));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => colabSrv.listen(0, '127.0.0.1', r));
+  const colabPort = colabSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-cdn-'));
+  const dlDir = path.join(tmp, 'downloads');
+  const app = createAppServer({ dataDir: path.join(tmp, 'data'), publicDir: tmp, port: 0, pollIntervalMs: 25 });
+  const { baseUrl } = await app.start();
+  try {
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir }),
+    });
+    await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${colabPort}#tok_cdn` }),
+    });
+    const cap = await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/big.mp4', mode: 'colab', presetId: '1080p_balanced' }),
+    });
+    const { job } = await cap.json();
+    const done = await waitForJob(baseUrl, job.id, (j) => j.status === 'completed');
+    assert.equal(tunnelDownloadCalled, false);
+    assert.ok(cdnRequests >= 1);
+    const bytes = await fs.readFile(done.filePath);
+    assert.equal(bytes.equals(cdnPayload), true);
+
+    const jobsJson = await (await fetch(`${baseUrl}/api/jobs`)).text();
+    assert.equal(jobsJson.includes('gdrive_fast_token_xyz'), false);
+  } finally {
+    await app.stop();
+    await new Promise((r) => colabSrv.close(r));
+    await new Promise((r) => cdnSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
