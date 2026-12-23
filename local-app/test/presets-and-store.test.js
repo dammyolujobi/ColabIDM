@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import {
+  PRESETS,
+  resolvePreset,
+  isDirectDownloadableUrl,
+  parseConnectionCode,
+  sanitizeFilename,
+  getUniqueFilePath,
+} from '../src/presets.js';
+import { Store } from '../src/store.js';
+
+test('resolvePreset returns exact spec defaults and validates custom overrides', () => {
+  const def = resolvePreset('1080p_balanced');
+  assert.deepEqual(def, {
+    id: '1080p_balanced',
+    label: '1080p Balanced',
+    max_height: 1080,
+    codec: 'h265',
+    quality: 26,
+    audio_bitrate: '128k',
+    target_mb: null,
+  });
+  assert.equal(PRESETS['720p_data_saver'].max_height, 720);
+  assert.equal(PRESETS['480p_ultra_light'].max_height, 480);
+  const compat = resolvePreset('1080p_compatible');
+  assert.equal(compat.codec, 'h264');
+  assert.equal(compat.quality, 24);
+  const custom = resolvePreset('custom', {
+    max_height: 720,
+    codec: 'h265',
+    quality: 30,
+    audio_bitrate: '96k',
+    target_mb: 150,
+  });
+  assert.equal(custom.target_mb, 150);
+  assert.equal(custom.max_height, 720);
+  assert.throws(() => resolvePreset('custom', { quality: 99 }));
+  assert.throws(() => resolvePreset('custom', { codec: 'vp9' }));
+  assert.throws(() => resolvePreset('unknown_preset'));
+});
+
+test('isDirectDownloadableUrl accepts progressive files and rejects manifests/webpages', () => {
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/movie-4k.mp4?token=1'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.mkv'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.webm'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/clip.mov'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/blob', 'video/mp4'), true);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/master.m3u8'), false);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/stream.mpd'), false);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/live', 'application/vnd.apple.mpegurl'), false);
+  assert.equal(isDirectDownloadableUrl('https://cdn.example.com/live', 'application/dash+xml'), false);
+  assert.equal(isDirectDownloadableUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), false);
+});
+
+test('parseConnectionCode parses valid colabidm:// code and rejects malformed inputs', () => {
+  const parsed = parseConnectionCode('  colabidm://https://abc-123.trycloudflare.com/#secretToken_99  ');
+  assert.deepEqual(parsed, {
+    baseUrl: 'https://abc-123.trycloudflare.com',
+    token: 'secretToken_99',
+  });
+  const local = parseConnectionCode('colabidm://http://127.0.0.1:8000#localTok');
+  assert.deepEqual(local, {
+    baseUrl: 'http://127.0.0.1:8000',
+    token: 'localTok',
+  });
+  assert.throws(() => parseConnectionCode('https://abc.trycloudflare.com'));
+  assert.throws(() => parseConnectionCode('colabidm://http://insecure.example.com#tok'));
+  assert.throws(() => parseConnectionCode('colabidm://https://abc.trycloudflare.com#'));
+});
+
+test('sanitizeFilename handles Windows-hostile chars, reserved names, and deduplicates', async () => {
+  assert.equal(sanitizeFilename('4K: "Epic" <Test>|?.mp4'), '4K_ _Epic_ _Test___.mp4');
+  assert.equal(sanitizeFilename('CON.mp4'), '_CON.mp4');
+  assert.equal(sanitizeFilename('nul'), '_nul.mp4');
+  assert.ok(sanitizeFilename('a'.repeat(250) + '.mp4').length <= 160);
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-fn-'));
+  try {
+    await fs.writeFile(path.join(tmp, 'video.mp4'), 'x');
+    const unique = await getUniqueFilePath(tmp, 'video.mp4');
+    assert.equal(path.basename(unique), 'video (1).mp4');
+    await fs.writeFile(path.join(tmp, 'video (1).mp4'), 'x');
+    const unique2 = await getUniqueFilePath(tmp, 'video.mp4');
+    assert.equal(path.basename(unique2), 'video (2).mp4');
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Store persists config, jobs, and totalBytesSaved across instances', async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-store-'));
+  try {
+    const s1 = new Store(tmp);
+    await s1.init();
+    assert.equal(s1.getConfig().connections, 8);
+    assert.equal(s1.getConfig().defaultPreset, '1080p_balanced');
+    await s1.updateConfig({ connections: 12, connectionCode: 'colabidm://https://x.trycloudflare.com#tok123' });
+    await s1.upsertJob({ id: 'j1', filename: 'a.mp4', status: 'completed' });
+    await s1.addBytesSaved(500_000_000);
+
+    const s2 = new Store(tmp);
+    await s2.init();
+    assert.equal(s2.getConfig().connections, 12);
+    assert.equal(s2.getJob('j1')?.filename, 'a.mp4');
+    assert.equal(s2.getConfig().totalBytesSaved, 500_000_000);
+
+    await s2.updateConfig({ connections: 99 });
+    assert.equal(s2.getConfig().connections, 16);
+    await s2.updateConfig({ connections: 0 });
+    assert.equal(s2.getConfig().connections, 1);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
