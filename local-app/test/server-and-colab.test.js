@@ -981,3 +981,133 @@ test('Universal file job auto-selects zstd_balanced, auto-unpacks .zst to exact 
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('Smart format-aware auto-routing handles PDF, Audio (.opus), and .tar.gz (zstd+gzip) end-to-end', async () => {
+  const innerTar = Buffer.from('tar-file-payload-for-smart-archive-repack\n'.repeat(12000));
+  const zstTarPayload = zlib.zstdCompressSync(innerTar);
+  const pdfOut = Buffer.from('%PDF-1.4-compressed-ebook-bytes');
+  const opusOut = Buffer.from('OggS-opus-audio-bytes');
+  const createdPayloads = [];
+  let seq = 0;
+
+  const colabSrv = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer tok_smart') {
+      res.writeHead(401); res.end(); return;
+    }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', gpu: null, nvenc: false, drive_mounted: false, free_disk_bytes: 1e10, active_jobs: 0 }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/jobs') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      createdPayloads.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: `sf_${++seq}`, status: 'queued' }));
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/sf_1') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'sf_1', job_type: 'pdf', compressed_encoding: null, status: 'ready',
+        stage_progress: 100, original_bytes: 500_000, output_bytes: pdfOut.length, filename: 'textbook.pdf',
+      }));
+      return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname === '/api/jobs/sf_1/download') {
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Accept-Ranges': 'bytes', 'Content-Length': String(pdfOut.length) });
+      res.end(req.method === 'HEAD' ? undefined : pdfOut);
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/sf_2') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'sf_2', job_type: 'audio', compressed_encoding: null, status: 'ready',
+        stage_progress: 100, original_bytes: 400_000, output_bytes: opusOut.length, filename: 'lecture.opus',
+      }));
+      return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname === '/api/jobs/sf_2/download') {
+      res.writeHead(200, { 'Content-Type': 'audio/ogg', 'Accept-Ranges': 'bytes', 'Content-Length': String(opusOut.length) });
+      res.end(req.method === 'HEAD' ? undefined : opusOut);
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/api/jobs/sf_3') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: 'sf_3', job_type: 'archive', compressed_encoding: 'zstd+gzip', status: 'ready',
+        stage_progress: 100, original_bytes: innerTar.length, output_bytes: zstTarPayload.length, filename: 'backup.tar.gz',
+      }));
+      return;
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && u.pathname === '/api/jobs/sf_3/download') {
+      res.writeHead(200, { 'Content-Type': 'application/zstd', 'Accept-Ranges': 'bytes', 'Content-Length': String(zstTarPayload.length) });
+      res.end(req.method === 'HEAD' ? undefined : zstTarPayload);
+      return;
+    }
+    if (req.method === 'DELETE') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ deleted: true }));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => colabSrv.listen(0, '127.0.0.1', r));
+  const colabPort = colabSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-smart-'));
+  const dlDir = path.join(tmp, 'downloads');
+  const app = createAppServer({ dataDir: path.join(tmp, 'data'), publicDir: tmp, port: 0, pollIntervalMs: 25 });
+  const { baseUrl } = await app.start();
+
+  try {
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir }),
+    });
+    await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${colabPort}#tok_smart` }),
+    });
+
+    // 1. PDF auto-route
+    const r1 = await (await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/textbook.pdf', mode: 'colab' }),
+    })).json();
+    assert.equal(r1.job.preset.id, 'pdf_ebook');
+    const d1 = await waitForJob(baseUrl, r1.job.id, (j) => j.status === 'completed');
+    assert.equal(path.basename(d1.filePath), 'textbook.pdf');
+    assert.equal(createdPayloads[0].job_type, 'pdf');
+
+    // 2. Audio auto-route (.wav -> .opus)
+    const r2 = await (await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/lecture.wav', mode: 'colab' }),
+    })).json();
+    assert.equal(r2.job.preset.id, 'audio_opus_64k');
+    const d2 = await waitForJob(baseUrl, r2.job.id, (j) => j.status === 'completed');
+    assert.equal(path.basename(d2.filePath), 'lecture.opus');
+    assert.equal(createdPayloads[1].job_type, 'audio');
+
+    // 3. Archive auto-route (.tar.gz with zstd+gzip unpack)
+    const r3 = await (await fetch(`${baseUrl}/api/capture`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://example.com/backup.tar.gz', mode: 'colab' }),
+    })).json();
+    assert.equal(r3.job.preset.id, 'archive_zstd_repack');
+    const d3 = await waitForJob(baseUrl, r3.job.id, (j) => j.status === 'completed');
+    assert.equal(path.basename(d3.filePath), 'backup.tar.gz');
+    assert.equal(createdPayloads[2].job_type, 'archive');
+    const restoredGz = await fs.readFile(d3.filePath);
+    assert.equal(zlib.gunzipSync(restoredGz).equals(innerTar), true, 'Restored .tar.gz must decompress to exact inner tar');
+  } finally {
+    await app.stop();
+    await new Promise((r) => colabSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

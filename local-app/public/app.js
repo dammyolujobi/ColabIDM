@@ -1,6 +1,8 @@
 import { formatBytes, formatSpeed, formatEta, formatSavings } from './formatters.js';
 
 const VIDEO_EXTS = ['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.flv', '.wmv', '.ts', '.m3u8', '.mpd'];
+const AUDIO_EXTS = ['.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg', '.aiff', '.aif', '.wma', '.opus'];
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif', '.webp'];
 const MANIFEST_EXTS = ['.m3u8', '.mpd'];
 const WEBPAGE_EXTS = ['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.xhtml'];
 const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'vimeo.com', 'twitch.tv', 'tiktok.com', 'dailymotion.com', 'instagram.com', 'facebook.com', 'fb.watch', 'bilibili.com', 'rumble.com', 'kick.com', 'v.redd.it'];
@@ -74,8 +76,14 @@ function getUrlExtension(pathname) {
 function classifyUrlKindClient(rawUrl) {
   try {
     const u = new URL(rawUrl.trim());
-    const ext = getUrlExtension(u.pathname);
+    const lowerPath = u.pathname.toLowerCase();
+    if (lowerPath.endsWith('.tar.gz')) return 'archive';
+    const ext = getUrlExtension(lowerPath);
     if (VIDEO_EXTS.includes(ext)) return 'video';
+    if (ext === '.pdf') return 'pdf';
+    if (AUDIO_EXTS.includes(ext)) return 'audio';
+    if (IMAGE_EXTS.includes(ext)) return 'image';
+    if (ext === '.zip' || ext === '.tgz') return 'archive';
     const host = u.hostname.toLowerCase();
     if (VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) {
       if (!ext || WEBPAGE_EXTS.includes(ext)) return 'video';
@@ -151,7 +159,16 @@ function stageBadgeText(job) {
   switch (job.status) {
     case 'queued': return 'Queued on Colab';
     case 'fetching': return 'Colab Fetching';
-    case 'compressing': return job.jobType === 'file' ? 'Zstd Compressing' : 'GPU Compressing';
+    case 'compressing': {
+      const labels = {
+        pdf: 'Optimizing PDF',
+        audio: 'Opus Compressing',
+        image: 'WebP Optimizing',
+        archive: 'Repacking Archive',
+        file: 'Zstd Compressing',
+      };
+      return labels[job.jobType] || 'GPU Compressing';
+    }
     case 'downloading': {
       const segs = job.segments?.length || state.status?.config?.connections || 1;
       return segs > 1 ? `Downloading (${segs}x)` : 'Downloading';
@@ -320,10 +337,15 @@ function updateDirectModeAvailability() {
   if (raw && !state.userTouchedPreset) {
     const kind = classifyUrlKindClient(raw);
     const cfg = state.status?.config;
-    const autoPreset = kind === 'file'
-      ? (cfg?.defaultFilePreset || 'zstd_balanced')
-      : (cfg?.defaultPreset || '1080p_balanced');
-    el.presetSelect.value = autoPreset;
+    const autoMap = {
+      video: cfg?.defaultPreset || '1080p_balanced',
+      pdf: 'pdf_ebook',
+      audio: 'audio_opus_64k',
+      image: 'image_webp_80',
+      archive: 'archive_zstd_repack',
+      file: cfg?.defaultFilePreset || 'zstd_balanced',
+    };
+    el.presetSelect.value = autoMap[kind] || (cfg?.defaultFilePreset || 'zstd_balanced');
     el.customPresetFields.hidden = el.presetSelect.value !== 'custom';
   }
 }

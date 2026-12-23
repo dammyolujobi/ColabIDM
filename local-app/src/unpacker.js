@@ -5,7 +5,7 @@ import zlib from 'node:zlib';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-export async function unpackZstdFile(srcZstPath, destFilePath, onProgress = null, options = {}) {
+async function runZstdPipeline(srcZstPath, destFilePath, extraTransforms, onProgress = null, options = {}) {
   const { signal } = options || {};
   const stat = await fsp.stat(srcZstPath);
   const totalInputBytes = Math.max(0, Number(stat.size) || 0);
@@ -42,6 +42,7 @@ export async function unpackZstdFile(srcZstPath, destFilePath, onProgress = null
       fs.createReadStream(srcZstPath),
       progressTracker,
       zlib.createZstdDecompress(),
+      ...extraTransforms,
       fs.createWriteStream(tempPath),
     ];
     if (signal) {
@@ -70,4 +71,12 @@ export async function unpackZstdFile(srcZstPath, destFilePath, onProgress = null
     await fsp.rm(tempPath, { force: true }).catch(() => {});
     throw err;
   }
+}
+
+export function unpackZstdFile(srcZstPath, destFilePath, onProgress = null, options = {}) {
+  return runZstdPipeline(srcZstPath, destFilePath, [], onProgress, options);
+}
+
+export function unpackZstdToGzipFile(srcZstPath, destFilePath, onProgress = null, options = {}) {
+  return runZstdPipeline(srcZstPath, destFilePath, [zlib.createGzip({ level: 6 })], onProgress, options);
 }

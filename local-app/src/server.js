@@ -10,12 +10,13 @@ import {
   PRESETS,
   resolvePreset,
   classifyUrlKind,
+  defaultPresetForKind,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
   getUniqueFilePath,
 } from './presets.js';
-import { unpackZstdFile } from './unpacker.js';
+import { unpackZstdFile, unpackZstdToGzipFile } from './unpacker.js';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -272,7 +273,9 @@ export function createAppServer({
         let finalFilePath = result.filePath;
         let unpackedBytes = wireBytes;
 
-        if (latest.compressedEncoding === 'zstd') {
+        if (latest.compressedEncoding === 'zstd' || latest.compressedEncoding === 'zstd+gzip') {
+          const isGzipRepack = latest.compressedEncoding === 'zstd+gzip';
+          const unpackLabel = isGzipRepack ? 'Restoring .tar.gz...' : 'Unpacking Zstd...';
           latest = await saveAndBroadcastJob({
             ...latest,
             status: 'unpacking',
@@ -280,7 +283,7 @@ export function createAppServer({
             downloadedBytes: wireBytes,
             outputBytes: wireBytes,
             speedBps: 0,
-            speedText: 'Unpacking Zstd...',
+            speedText: unpackLabel,
             etaSeconds: null,
             statePath: null,
             segments: [],
@@ -288,10 +291,11 @@ export function createAppServer({
           });
 
           const destPath = await getUniqueFilePath(cfg.downloadDir, latest.filename, null, '');
-          const unpacked = await unpackZstdFile(result.filePath, destPath, (pct) => {
+          const unpackFn = isGzipRepack ? unpackZstdToGzipFile : unpackZstdFile;
+          const unpacked = await unpackFn(result.filePath, destPath, (pct) => {
             const cur = store.getJob(job.id);
             if (!cur || cur.status !== 'unpacking') return;
-            const upd = { ...cur, stageProgress: pct, speedText: 'Unpacking Zstd...' };
+            const upd = { ...cur, stageProgress: pct, speedText: unpackLabel };
             store.jobs.set(job.id, upd);
             broadcast('job_update', sanitizeJobForClient(upd));
           });
@@ -300,7 +304,7 @@ export function createAppServer({
           latest = store.getJob(job.id) || latest;
         }
 
-        const origRef = latest.originalBytes || (latest.compressedEncoding === 'zstd' ? unpackedBytes : 0);
+        const origRef = latest.originalBytes || ((latest.compressedEncoding === 'zstd' || latest.compressedEncoding === 'zstd+gzip') ? unpackedBytes : 0);
         const bytesSaved = latest.mode === 'colab' && origRef > wireBytes
           ? origRef - wireBytes
           : 0;
@@ -380,7 +384,7 @@ export function createAppServer({
       const cookies = transientCookies.get(job.id) || null;
       const created = await colab.createJob({
         url: job.url,
-        job_type: job.jobType || (job.preset?.job_type === 'file' ? 'file' : 'video'),
+        job_type: job.jobType || job.preset?.job_type || 'video',
         filename: job.filename,
         headers: job.headers || {},
         cookies,
@@ -460,9 +464,9 @@ export function createAppServer({
           }
 
           if (remote.status === 'ready') {
-            const jobType = remote.job_type === 'file' || current.jobType === 'file' ? 'file' : 'video';
+            const jobType = remote.job_type || current.jobType || 'video';
             const compressedEncoding = remote.compressed_encoding || null;
-            const fallbackExt = jobType === 'file' ? '' : '.mp4';
+            const fallbackExt = jobType === 'video' ? '.mp4' : '';
             const cleanFilename = remote.filename
               ? sanitizeFilename(remote.filename, fallbackExt)
               : current.filename;
@@ -483,7 +487,8 @@ export function createAppServer({
             const dlHeaders = remote.download_headers && typeof remote.download_headers === 'object'
               ? remote.download_headers
               : colab.getAuthHeaders();
-            const downloadFilename = compressedEncoding === 'zstd'
+            const needsZstTemp = compressedEncoding === 'zstd' || compressedEncoding === 'zstd+gzip';
+            const downloadFilename = needsZstTemp
               ? `${cleanFilename}.zst`
               : cleanFilename;
             runLocalDownload(dlJob, {
@@ -494,7 +499,8 @@ export function createAppServer({
             continue;
           }
 
-          const pollFallbackExt = (remote.job_type === 'file' || current.jobType === 'file') ? '' : '.mp4';
+          const pollJobType = remote.job_type || current.jobType || 'video';
+          const pollFallbackExt = pollJobType === 'video' ? '.mp4' : '';
           await saveAndBroadcastJob({
             ...current,
             status: remote.status || current.status,
@@ -742,9 +748,9 @@ export function createAppServer({
           }
           try {
             const cfg = store.getConfig();
-            const presetId = body.presetId || (urlKind === 'file' ? (cfg.defaultFilePreset || 'zstd_balanced') : cfg.defaultPreset);
+            const presetId = body.presetId || defaultPresetForKind(urlKind, cfg);
             preset = resolvePreset(presetId, body.customPreset || null);
-            jobType = preset.job_type === 'file' ? 'file' : 'video';
+            jobType = preset.job_type || 'video';
           } catch (err) {
             sendJson(res, 400, { error: err.message }, corsOrigin);
             return;
@@ -752,7 +758,7 @@ export function createAppServer({
         }
 
         const id = crypto.randomUUID().slice(0, 12);
-        const fallbackExt = jobType === 'file' ? '' : '.mp4';
+        const fallbackExt = jobType === 'video' ? '.mp4' : '';
         const filename = body.filename
           ? sanitizeFilename(body.filename, fallbackExt)
           : deriveFilenameFromUrl(rawUrl, fallbackExt);

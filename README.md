@@ -47,7 +47,11 @@ Download large 4K videos **or any file** (`.iso`, `.csv`, `.json`, `.sql`, `.pdf
 - **1080p Balanced (Default):** H.265 (`hevc_nvenc`, spatial AQ, AAC 96k) — typically cuts files by **50%–90%**.
 - **720p Data Saver / 480p Ultra-Light:** Best when on strict mobile data caps.
 - **1080p Compatible (H.264):** Plays on older TVs and built-in Windows Media Player without needing the HEVC extension.
-- **Any File — Lossless Auto-Unpack (`Zstd Fast / Balanced / Ultra`):** Compresses any file (`.iso`, `.tar`, `.csv`, `.json`, `.sql`, `.pdf`, `.exe`, `.wav`, `.bmp`, etc.) losslessly on Colab, skips `.zst` wrapping if savings are `< 5%`, downloads fast, and automatically unpacks back to the exact original file on Windows (zero extra tools needed).
+- **PDFs & Textbooks (`PDF E-book 150 DPI` / `PDF Data Saver 72 DPI`):** Ghostscript optimization on Colab shrinks bloated textbooks & scanned PDFs by **60%–90%** (CPU-only, works on free Colab).
+- **Audio, Podcasts & Lectures (`Opus 48k / 64k / 96k`):** Re-encodes `.wav`, `.flac`, `.mp3`, `.m4a` to Opus on Colab — **50%–95% smaller** (CPU-only, works on free Colab).
+- **Images (`WebP Q80 / Q60`):** Optimizes `.png`, `.jpg`, `.bmp`, `.tiff` to WebP — **50%–85% smaller**.
+- **Smart Archive Repack (`.zip` / `.tar.gz` — 100% lossless contents):** Unpacks old Deflate archives on Colab, repacks with solid `zstd` (128 MB dictionary), and automatically restores a valid `.zip` or `.tar.gz` locally on Windows — **15%–55% extra savings** with zero extra Windows tools.
+- **Any Other File — Lossless Auto-Unpack (`Zstd Fast / Balanced / Ultra`):** Compresses any other file (`.iso`, `.tar`, `.csv`, `.json`, `.sql`, `.obj`, `.exe`, etc.) losslessly on Colab, skips `.zst` wrapping if savings are `< 5%`, and automatically unpacks back to the exact original file on Windows.
 - **IDM Browser Download Catcher:** Toggle **Catch browser downloads** (`All / ≥ 10 MB / ≥ 20 MB / ≥ 50 MB`) in the extension popup. Fails open to normal browser downloads whenever the local app isn't running.
 - **Direct (No Colab):** Available for direct file links (`.mp4`, `.iso`, `.zip`, `.pdf`, etc.) to use ColabIDM as a fast multi-stream downloader even when Colab isn't open.
 

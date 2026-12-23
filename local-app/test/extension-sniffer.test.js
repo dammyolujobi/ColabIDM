@@ -198,4 +198,8 @@ test('extension manifest, background, and popup wire downloads interception and 
   assert.match(popupHtml, /value="zstd_fast"/);
   assert.match(popupHtml, /value="zstd_balanced"/);
   assert.match(popupHtml, /value="zstd_ultra"/);
+  assert.match(popupHtml, /value="pdf_ebook"/);
+  assert.match(popupHtml, /value="audio_opus_64k"/);
+  assert.match(popupHtml, /value="image_webp_80"/);
+  assert.match(popupHtml, /value="archive_zstd_repack"/);
 });

@@ -83,6 +83,75 @@ def should_keep_zstd(orig_bytes: int, zst_bytes: int, min_savings_ratio: float =
     return zst_bytes <= orig_bytes * (1.0 - float(min_savings_ratio))
 
 
+ALLOWED_PDF_SETTINGS = {"/screen", "/ebook", "/printer", "/prepress"}
+ALLOWED_OPUS_BITRATES = {"32k", "48k", "64k", "96k", "128k"}
+
+
+def build_pdf_gs_command(input_path: str, output_path: str, pdf_setting: str = "/ebook") -> List[str]:
+    setting = str(pdf_setting or "/ebook").strip()
+    if setting not in ALLOWED_PDF_SETTINGS:
+        setting = "/ebook"
+    return [
+        "gs",
+        "-sDEVICE=pdfwrite",
+        "-dCompatibilityLevel=1.4",
+        f"-dPDFSETTINGS={setting}",
+        "-dNOPAUSE",
+        "-dQUIET",
+        "-dBATCH",
+        f"-sOutputFile={output_path}",
+        str(input_path),
+    ]
+
+
+def build_audio_opus_command(input_path: str, output_path: str, bitrate: str = "64k") -> List[str]:
+    br = str(bitrate or "64k").strip().lower()
+    if br not in ALLOWED_OPUS_BITRATES:
+        br = "64k"
+    return [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(input_path),
+        "-vn",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        br,
+        "-vbr",
+        "on",
+        str(output_path),
+    ]
+
+
+def build_image_webp_command(input_path: str, output_path: str, quality: int = 80) -> List[str]:
+    q = max(20, min(95, 80 if quality is None else int(quality)))
+    return [
+        "ffmpeg",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(input_path),
+        "-c:v",
+        "libwebp",
+        "-quality",
+        str(q),
+        str(output_path),
+    ]
+
+
+def swap_filename_extension(filename: str, new_ext: str) -> str:
+    p = pathlib.Path(str(filename or "download"))
+    ext = new_ext if new_ext.startswith(".") else f".{new_ext}"
+    stem = p.stem or p.name or "download"
+    return f"{stem}{ext}"
+
+
 def build_ytdlp_command(
     url: str,
     output_template: str,

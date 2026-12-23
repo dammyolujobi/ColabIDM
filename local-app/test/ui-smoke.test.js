@@ -42,6 +42,10 @@ test('local server serves dashboard HTML, CSS, and JS assets with expected UI ho
     assert.match(html, /value="zstd_fast"/);
     assert.match(html, /value="zstd_balanced"/);
     assert.match(html, /value="zstd_ultra"/);
+    assert.match(html, /value="pdf_ebook"/);
+    assert.match(html, /value="audio_opus_64k"/);
+    assert.match(html, /value="image_webp_80"/);
+    assert.match(html, /value="archive_zstd_repack"/);
     assert.match(html, /id="settingDefaultFilePreset"/);
 
     for (const [asset, mime] of [

@@ -277,6 +277,51 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("should_keep_zstd", all_source)
         self.assertIn("compressed_encoding", all_source)
         self.assertIn('"curl"', all_source)
+        # Smart format-aware pipelines (PDF, Audio, Image, Archive Repack)
+        self.assertIn('"ghostscript"', all_source)
+        self.assertIn('"zip"', all_source)
+        self.assertIn('"unzip"', all_source)
+        self.assertIn("build_pdf_gs_command", all_source)
+        self.assertIn("build_audio_opus_command", all_source)
+        self.assertIn("build_image_webp_command", all_source)
+        self.assertIn("zstd+gzip", all_source)
+
+    def test_build_pdf_gs_command(self):
+        cmd = worker_core.build_pdf_gs_command("/tmp/book.pdf", "/tmp/book_opt.pdf", "/ebook")
+        self.assertEqual(cmd[0], "gs")
+        self.assertIn("-sDEVICE=pdfwrite", cmd)
+        self.assertIn("-dPDFSETTINGS=/ebook", cmd)
+        self.assertIn("-sOutputFile=/tmp/book_opt.pdf", cmd)
+        self.assertEqual(cmd[-1], "/tmp/book.pdf")
+        screen = worker_core.build_pdf_gs_command("/tmp/a.pdf", "/tmp/b.pdf", "/screen")
+        self.assertIn("-dPDFSETTINGS=/screen", screen)
+        bad = worker_core.build_pdf_gs_command("/tmp/a.pdf", "/tmp/b.pdf", "/evil;rm")
+        self.assertIn("-dPDFSETTINGS=/ebook", bad)
+
+    def test_build_audio_opus_command(self):
+        cmd = worker_core.build_audio_opus_command("/tmp/lec.wav", "/tmp/lec.opus", "64k")
+        self.assertEqual(cmd[0], "ffmpeg")
+        self.assertIn("-vn", cmd)
+        self.assertIn("libopus", cmd)
+        self.assertIn("64k", cmd)
+        self.assertEqual(cmd[-1], "/tmp/lec.opus")
+        bad = worker_core.build_audio_opus_command("/tmp/lec.wav", "/tmp/lec.opus", "9999k")
+        self.assertIn("64k", bad)
+
+    def test_build_image_webp_command(self):
+        cmd = worker_core.build_image_webp_command("/tmp/pic.png", "/tmp/pic.webp", 80)
+        self.assertEqual(cmd[0], "ffmpeg")
+        self.assertIn("libwebp", cmd)
+        self.assertIn("-quality", cmd)
+        self.assertIn("80", cmd)
+        self.assertEqual(cmd[-1], "/tmp/pic.webp")
+        clamped = worker_core.build_image_webp_command("/tmp/pic.png", "/tmp/pic.webp", 5)
+        self.assertIn("20", clamped)
+
+    def test_swap_filename_extension(self):
+        self.assertEqual(worker_core.swap_filename_extension("lecture.wav", ".opus"), "lecture.opus")
+        self.assertEqual(worker_core.swap_filename_extension("photo.PNG", ".webp"), "photo.webp")
+        self.assertEqual(worker_core.swap_filename_extension("README", ".opus"), "README.opus")
 
     def test_build_aria2c_file_command(self):
         cmd = worker_core.build_aria2c_file_command(

@@ -83,12 +83,69 @@ export const PRESETS = Object.freeze({
     job_type: 'file',
     level: 19,
   }),
+  'pdf_ebook': Object.freeze({
+    id: 'pdf_ebook',
+    label: 'PDF E-book (150 DPI • Crisp Text)',
+    job_type: 'pdf',
+    pdf_setting: '/ebook',
+  }),
+  'pdf_screen': Object.freeze({
+    id: 'pdf_screen',
+    label: 'PDF Data Saver (72 DPI • Max Shrink)',
+    job_type: 'pdf',
+    pdf_setting: '/screen',
+  }),
+  'audio_opus_64k': Object.freeze({
+    id: 'audio_opus_64k',
+    label: 'Audio Opus 64k (Music/Podcast)',
+    job_type: 'audio',
+    bitrate: '64k',
+  }),
+  'audio_opus_48k': Object.freeze({
+    id: 'audio_opus_48k',
+    label: 'Audio Opus 48k (Speech/Lectures)',
+    job_type: 'audio',
+    bitrate: '48k',
+  }),
+  'audio_opus_96k': Object.freeze({
+    id: 'audio_opus_96k',
+    label: 'Audio Opus 96k (High Quality)',
+    job_type: 'audio',
+    bitrate: '96k',
+  }),
+  'image_webp_80': Object.freeze({
+    id: 'image_webp_80',
+    label: 'Image WebP (Quality 80)',
+    job_type: 'image',
+    quality: 80,
+  }),
+  'image_webp_60': Object.freeze({
+    id: 'image_webp_60',
+    label: 'Image WebP Data Saver (Quality 60)',
+    job_type: 'image',
+    quality: 60,
+  }),
+  'archive_zstd_repack': Object.freeze({
+    id: 'archive_zstd_repack',
+    label: 'Smart Archive Repack (Lossless • L12)',
+    job_type: 'archive',
+    level: 12,
+  }),
+  'archive_zstd_ultra': Object.freeze({
+    id: 'archive_zstd_ultra',
+    label: 'Smart Archive Repack Ultra (Lossless • L19)',
+    job_type: 'archive',
+    level: 19,
+  }),
 });
 
 const ALLOWED_CODECS = new Set(['h265', 'h264']);
 const ALLOWED_AUDIO_BITRATES = new Set(['64k', '96k', '128k', '192k']);
 const PROGRESSIVE_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi']);
 const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v', '.avi', '.flv', '.wmv', '.ts', '.m3u8', '.mpd']);
+const AUDIO_EXTS = new Set(['.wav', '.flac', '.mp3', '.m4a', '.aac', '.ogg', '.aiff', '.aif', '.wma', '.opus']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.bmp', '.tiff', '.tif', '.webp']);
+const ARCHIVE_REPACK_EXTS = new Set(['.zip', '.tgz']);
 const COMPOUND_EXTS = ['.tar.gz', '.tar.xz', '.tar.bz2', '.tar.zst', '.tar.lz4'];
 const WEBPAGE_EXTS = new Set(['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', '.xhtml']);
 const MANIFEST_EXTS = new Set(['.m3u8', '.mpd']);
@@ -132,6 +189,10 @@ export function classifyUrlKind(url, contentType = '') {
     if (mime.startsWith('video/') || MANIFEST_MIME_SUBSTRINGS.some((m) => mime.includes(m))) {
       return 'video';
     }
+    if (mime === 'application/pdf') return 'pdf';
+    if (mime.startsWith('audio/')) return 'audio';
+    if (mime.startsWith('image/')) return 'image';
+    if (mime === 'application/zip' || mime === 'application/x-zip-compressed') return 'archive';
   }
   if (typeof url !== 'string' || !url.trim()) {
     return 'file';
@@ -142,16 +203,42 @@ export function classifyUrlKind(url, contentType = '') {
   } catch {
     return 'file';
   }
-  const ext = path.posix.extname(parsed.pathname).toLowerCase();
+  const lowerPath = parsed.pathname.toLowerCase();
+  if (lowerPath.endsWith('.tar.gz')) {
+    return 'archive';
+  }
+  const ext = path.posix.extname(lowerPath);
   if (VIDEO_EXTS.has(ext)) {
     return 'video';
   }
+  if (ext === '.pdf') return 'pdf';
+  if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (IMAGE_EXTS.has(ext)) return 'image';
+  if (ARCHIVE_REPACK_EXTS.has(ext)) return 'archive';
+
   if (VIDEO_HOST_SUFFIXES.some((s) => matchesHostSuffix(parsed.hostname, s))) {
     if (!ext || WEBPAGE_EXTS.has(ext) || !isValidFileExtension(ext)) {
       return 'video';
     }
   }
   return 'file';
+}
+
+export function defaultPresetForKind(kind, config = null) {
+  switch (kind) {
+    case 'video':
+      return config?.defaultPreset || '1080p_balanced';
+    case 'pdf':
+      return 'pdf_ebook';
+    case 'audio':
+      return 'audio_opus_64k';
+    case 'image':
+      return 'image_webp_80';
+    case 'archive':
+      return 'archive_zstd_repack';
+    default:
+      return config?.defaultFilePreset || 'zstd_balanced';
+  }
 }
 
 export function resolvePreset(presetId = '1080p_balanced', customOverrides = null) {

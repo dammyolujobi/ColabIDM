@@ -7,6 +7,7 @@ import {
   PRESETS,
   resolvePreset,
   classifyUrlKind,
+  defaultPresetForKind,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
@@ -76,7 +77,7 @@ test('resolvePreset returns calibrated data-saving defaults and validates custom
   assert.throws(() => resolvePreset('unknown_preset'));
 });
 
-test('resolvePreset supports zstd universal lossless file presets', () => {
+test('resolvePreset supports zstd universal lossless and smart format-aware presets', () => {
   const fast = resolvePreset('zstd_fast');
   assert.equal(fast.job_type, 'file');
   assert.equal(fast.level, 6);
@@ -86,17 +87,60 @@ test('resolvePreset supports zstd universal lossless file presets', () => {
   const ultra = resolvePreset('zstd_ultra');
   assert.equal(ultra.job_type, 'file');
   assert.equal(ultra.level, 19);
+
+  // Smart format-aware presets (PDF, Audio, Image, Archive Repack)
+  assert.equal(resolvePreset('pdf_ebook').job_type, 'pdf');
+  assert.equal(resolvePreset('pdf_ebook').pdf_setting, '/ebook');
+  assert.equal(resolvePreset('pdf_screen').pdf_setting, '/screen');
+
+  assert.equal(resolvePreset('audio_opus_64k').job_type, 'audio');
+  assert.equal(resolvePreset('audio_opus_64k').bitrate, '64k');
+  assert.equal(resolvePreset('audio_opus_48k').bitrate, '48k');
+  assert.equal(resolvePreset('audio_opus_96k').bitrate, '96k');
+
+  assert.equal(resolvePreset('image_webp_80').job_type, 'image');
+  assert.equal(resolvePreset('image_webp_80').quality, 80);
+  assert.equal(resolvePreset('image_webp_60').quality, 60);
+
+  assert.equal(resolvePreset('archive_zstd_repack').job_type, 'archive');
+  assert.equal(resolvePreset('archive_zstd_repack').level, 12);
+  assert.equal(resolvePreset('archive_zstd_ultra').level, 19);
 });
 
-test('classifyUrlKind distinguishes video links/sites from general files', () => {
+test('classifyUrlKind and defaultPresetForKind route video, pdf, audio, image, archive, and general files', () => {
   assert.equal(classifyUrlKind('https://www.youtube.com/watch?v=abc'), 'video');
   assert.equal(classifyUrlKind('https://x.com/user/status/123'), 'video');
   assert.equal(classifyUrlKind('https://cdn.example.com/movie.mp4'), 'video');
   assert.equal(classifyUrlKind('https://cdn.example.com/master.m3u8'), 'video');
+
+  assert.equal(classifyUrlKind('https://example.com/textbook.pdf'), 'pdf');
+  assert.equal(classifyUrlKind('https://example.com/doc', 'application/pdf'), 'pdf');
+
+  assert.equal(classifyUrlKind('https://example.com/lecture.wav'), 'audio');
+  assert.equal(classifyUrlKind('https://example.com/podcast.mp3'), 'audio');
+  assert.equal(classifyUrlKind('https://example.com/album.flac'), 'audio');
+  assert.equal(classifyUrlKind('https://example.com/stream', 'audio/mpeg'), 'audio');
+
+  assert.equal(classifyUrlKind('https://example.com/photo.png'), 'image');
+  assert.equal(classifyUrlKind('https://example.com/scan.jpg'), 'image');
+  assert.equal(classifyUrlKind('https://example.com/raw.bmp'), 'image');
+  assert.equal(classifyUrlKind('https://example.com/img', 'image/png'), 'image');
+
+  assert.equal(classifyUrlKind('https://example.com/course-pack.zip'), 'archive');
+  assert.equal(classifyUrlKind('https://example.com/backup.tar.gz'), 'archive');
+  assert.equal(classifyUrlKind('https://example.com/src.tgz'), 'archive');
+  assert.equal(classifyUrlKind('https://example.com/dl', 'application/zip'), 'archive');
+
   assert.equal(classifyUrlKind('https://releases.ubuntu.com/24.04/ubuntu.iso'), 'file');
   assert.equal(classifyUrlKind('https://example.com/data/export.csv'), 'file');
   assert.equal(classifyUrlKind('https://example.com/setup.exe'), 'file');
-  assert.equal(classifyUrlKind('https://example.com/backup.tar.gz'), 'file');
+
+  assert.equal(defaultPresetForKind('video'), '1080p_balanced');
+  assert.equal(defaultPresetForKind('pdf'), 'pdf_ebook');
+  assert.equal(defaultPresetForKind('audio'), 'audio_opus_64k');
+  assert.equal(defaultPresetForKind('image'), 'image_webp_80');
+  assert.equal(defaultPresetForKind('archive'), 'archive_zstd_repack');
+  assert.equal(defaultPresetForKind('file'), 'zstd_balanced');
 });
 
 test('isDirectDownloadableUrl accepts general files and progressive videos, rejects manifests/webpages', () => {
