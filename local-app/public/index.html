@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ColabIDM — Cloud Compress &amp; Fast Download</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div>
+          <h1>ColabIDM</h1>
+          <span class="subtitle">Colab GPU Compress + Multi-Stream IDM</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="colabStatusPill" class="pill pill-offline" type="button" title="Click to connect Google Colab">
+          <span class="dot"></span>
+          <span id="colabStatusText">Colab Disconnected</span>
+        </button>
+
+        <div id="dataSavedBadge" class="pill pill-saved" title="Total internet data saved by cloud compression">
+          <span>Saved</span>
+          <strong id="dataSavedValue">0 B</strong>
+        </div>
+
+        <button id="openAddBtn" class="btn btn-primary" type="button">+ Add URL</button>
+        <button id="openSettingsBtn" class="btn btn-ghost" type="button">Settings</button>
+      </div>
+    </header>
+
+    <main class="main-area">
+      <div class="toolbar">
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-filter="all" type="button">All</button>
+          <button class="tab" data-filter="active" type="button">Active</button>
+          <button class="tab" data-filter="completed" type="button">Completed</button>
+        </div>
+        <div class="toolbar-meta" id="toolbarMeta">0 downloads</div>
+      </div>
+
+      <section id="jobList" class="job-list" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <!-- Connect Colab Modal -->
+  <dialog id="colabModal" class="modal">
+    <form id="colabForm" class="modal-card" method="dialog">
+      <div class="modal-header">
+        <h2>Connect Google Colab Worker</h2>
+        <button type="button" class="icon-close" data-close="colabModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">
+          Open <code>colab/colab_worker.ipynb</code> in Google Colab (T4/L4 GPU), click <strong>Run All</strong>, and paste the printed Connection Code below.
+        </p>
+        <label class="field">
+          <span>Connection Code</span>
+          <input id="connectionCodeInput" type="text" placeholder="colabidm://https://xxxx.trycloudflare.com#token" required />
+        </label>
+        <div id="colabModalError" class="form-error" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="colabModal">Cancel</button>
+        <button id="colabConnectSubmit" type="submit" class="btn btn-primary">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Add URL Modal -->
+  <dialog id="addUrlModal" class="modal">
+    <form id="addUrlForm" class="modal-card" method="dialog">
+      <div class="modal-header">
+        <h2>Add Video Download</h2>
+        <button type="button" class="icon-close" data-close="addUrlModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Video or Page URL</span>
+          <input id="urlInput" type="url" placeholder="https://example.com/video-4k.mp4 or any video webpage" required />
+        </label>
+
+        <label class="field">
+          <span>Filename (optional)</span>
+          <input id="filenameInput" type="text" placeholder="Auto-detected from URL" />
+        </label>
+
+        <div class="mode-row">
+          <label class="radio-card">
+            <input type="radio" name="mode" value="colab" checked />
+            <div>
+              <strong>Compress on Colab</strong>
+              <small>Shrink on cloud GPU before downloading</small>
+            </div>
+          </label>
+          <label class="radio-card" id="directModeCard">
+            <input type="radio" name="mode" value="direct" id="directModeRadio" />
+            <div>
+              <strong>Direct (No Colab)</strong>
+              <small id="directModeHint">Fast multi-stream for direct MP4/MKV/WEBM</small>
+            </div>
+          </label>
+        </div>
+
+        <div id="colabOptionsBlock">
+          <label class="field">
+            <span>Compression Preset</span>
+            <select id="presetSelect">
+              <option value="1080p_balanced">1080p Balanced (H.265 • CQ 26 • 128k)</option>
+              <option value="720p_data_saver">720p Data Saver (H.265 • CQ 28 • 96k)</option>
+              <option value="480p_ultra_light">480p Ultra-Light (H.265 • CQ 30 • 64k)</option>
+              <option value="1080p_compatible">1080p Compatible (H.264 • CQ 24 • 128k)</option>
+              <option value="custom">Custom...</option>
+            </select>
+          </label>
+
+          <div id="customPresetFields" class="custom-grid" hidden>
+            <label class="field">
+              <span>Max Height (px)</span>
+              <input id="customHeight" type="number" min="144" max="4320" value="1080" />
+            </label>
+            <label class="field">
+              <span>Codec</span>
+              <select id="customCodec">
+                <option value="h265">H.265 (Smallest)</option>
+                <option value="h264">H.264 (Universal)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Quality (CQ 18–38)</span>
+              <input id="customQuality" type="number" min="18" max="38" value="26" />
+            </label>
+            <label class="field">
+              <span>Audio Bitrate</span>
+              <select id="customAudio">
+                <option value="64k">64k</option>
+                <option value="96k">96k</option>
+                <option value="128k" selected>128k</option>
+                <option value="192k">192k</option>
+              </select>
+            </label>
+            <label class="field field-wide">
+              <span>Optional Target Size (MB — leave blank to use CQ)</span>
+              <input id="customTargetMb" type="number" min="1" placeholder="e.g. 250" />
+            </label>
+          </div>
+
+          <label class="checkbox-row" id="driveCopyRow">
+            <input type="checkbox" id="saveToDriveCheck" />
+            <span id="driveCopyLabel">Also save copy to Google Drive</span>
+          </label>
+        </div>
+
+        <div id="addUrlError" class="form-error" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="addUrlModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Start Download</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings Modal -->
+  <dialog id="settingsModal" class="modal">
+    <form id="settingsForm" class="modal-card" method="dialog">
+      <div class="modal-header">
+        <h2>Settings</h2>
+        <button type="button" class="icon-close" data-close="settingsModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Download Folder</span>
+          <input id="settingDownloadDir" type="text" required />
+        </label>
+
+        <label class="field">
+          <span>Default Compression Preset</span>
+          <select id="settingDefaultPreset">
+            <option value="1080p_balanced">1080p Balanced (H.265)</option>
+            <option value="720p_data_saver">720p Data Saver (H.265)</option>
+            <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
+            <option value="1080p_compatible">1080p Compatible (H.264)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Parallel Connections: <strong id="connectionsVal">8</strong></span>
+          <input id="settingConnections" type="range" min="1" max="16" value="8" />
+        </label>
+
+        <div id="settingsError" class="form-error" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="settingsModal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
