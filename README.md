@@ -1,5 +1,7 @@
 # ColabIDM
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dammyolujobi/ColabIDM/blob/main/colab/colab_worker.ipynb)
+
 **Compress videos, textbooks, audio, images, and datasets on free Google Colab *before* downloading them to your PC — then pull the smaller file at full multi-stream IDM speed.**
 
 Built for anyone on metered or expensive internet data who wants to save 50%–90% of their bandwidth without paying for a VPS or installing extra Windows software.
@@ -31,6 +33,18 @@ Built for anyone on metered or expensive internet data who wants to save 50%–9
 ---
 
 ## Installation & Setup
+
+### Fastest Way (Windows — 1-Click Setup)
+1. Download this repo (**Code → Download ZIP** and extract, or `git clone https://github.com/dammyolujobi/ColabIDM.git`).
+2. Double-click **`setup-windows.bat`**.
+   - Automatically checks for (or installs) **Node.js 24+** via `winget`.
+   - Starts ColabIDM (`http://127.0.0.1:8765`).
+   - Opens the `extension` folder for you and opens the **Google Colab Worker** directly from GitHub.
+3. Click **Runtime → Run all** in Colab, paste the printed `colabidm://...` code into ColabIDM, and you're live!
+
+---
+
+### Manual Step-by-Step Setup (Windows / macOS / Linux)
 
 ### Step 1: Download ColabIDM
 
@@ -66,9 +80,9 @@ cd ColabIDM
 
 ---
 
-### Step 4: Start the Google Colab Worker
+### Step 4: Start the Google Colab Worker (1-Click Open)
 
-1. Open [colab.research.google.com](https://colab.research.google.com/) and click **Upload** → select **`colab/colab_worker.ipynb`** from your `ColabIDM` folder.
+1. Click **[Open in Colab](https://colab.research.google.com/github/dammyolujobi/ColabIDM/blob/main/colab/colab_worker.ipynb)** *(loads `colab/colab_worker.ipynb` directly from GitHub — no manual upload needed!)*.
 2. *(For fast video compression)* Go to **Runtime → Change runtime type → T4 GPU** → **Save**.  
    *(For PDFs, audio, images, archives, and general files, even a **free CPU runtime** works great!)*
 3. Click **Runtime → Run all** (`Ctrl+F9`).

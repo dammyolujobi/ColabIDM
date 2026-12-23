@@ -80,3 +80,11 @@ test('start-colab-idm.bat launcher exists and targets local server and app windo
   assert.match(content, /http:\/\/127\.0\.0\.1:8765/);
   assert.match(content, /--app=http:\/\/127\.0\.0\.1:8765/);
 });
+
+test('setup-windows.bat one-click helper checks Node 24+, launches app, and opens Colab from GitHub', async () => {
+  const setupPath = path.join(repoRoot, 'setup-windows.bat');
+  const content = await fs.readFile(setupPath, 'utf8');
+  assert.match(content, /OpenJS\.NodeJS/);
+  assert.match(content, /start-colab-idm\.bat/);
+  assert.match(content, /colab\.research\.google\.com\/github\/dammyolujobi\/ColabIDM\/blob\/main\/colab\/colab_worker\.ipynb/);
+});
