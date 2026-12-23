@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>ColabIDM</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup">
+    <header class="header">
+      <div class="brand">
+        <span class="logo">⚡</span>
+        <strong>ColabIDM</strong>
+      </div>
+      <button id="openDashboardBtn" class="btn-link" type="button" hidden>Open Dashboard</button>
+    </header>
+
+    <div class="status-bar">
+      <div id="appStatus" class="status-pill offline">Checking local app...</div>
+      <div id="colabStatus" class="status-pill offline" hidden>Colab Offline</div>
+    </div>
+
+    <div id="offlineNotice" class="notice" hidden>
+      Local app is offline. Run <code>start-colab-idm.bat</code> on your PC first.
+    </div>
+
+    <div class="controls">
+      <label class="field">
+        <span>Compression Preset</span>
+        <select id="presetSelect">
+          <option value="1080p_balanced">1080p Balanced (H.265)</option>
+          <option value="720p_data_saver">720p Data Saver (H.265)</option>
+          <option value="480p_ultra_light">480p Ultra-Light (H.265)</option>
+          <option value="1080p_compatible">1080p Compatible (H.264)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Filename (optional)</span>
+        <input id="filenameInput" type="text" placeholder="Auto from page title" />
+      </label>
+    </div>
+
+    <button id="capturePageBtn" class="btn btn-primary btn-full" type="button">
+      Compress Current Page
+    </button>
+
+    <div id="feedback" class="feedback" hidden></div>
+
+    <section class="detected-section">
+      <div class="section-title">
+        <span>Detected Videos on This Tab</span>
+        <span id="detectedCount" class="count-badge">0</span>
+      </div>
+      <div id="videoList" class="video-list"></div>
+    </section>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

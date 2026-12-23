@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  classifyMediaCandidate,
+  formatNetscapeCookies,
+  upsertTabMedia,
+} from '../../extension/lib/sniffer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const extDir = path.resolve(__dirname, '..', '..', 'extension');
+
+test('classifyMediaCandidate identifies progressive videos, HLS/DASH manifests, and filters chunk spam', () => {
+  assert.deepEqual(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/movie-4k.mp4?sig=1', contentType: 'video/mp4', contentLength: 2_500_000 }),
+    { kind: 'MP4', isDirect: true },
+  );
+  assert.deepEqual(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/video.mkv', contentType: '', contentLength: 0 }),
+    { kind: 'MKV', isDirect: true },
+  );
+  assert.deepEqual(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/master.m3u8', contentType: 'application/vnd.apple.mpegurl', contentLength: 2048 }),
+    { kind: 'HLS', isDirect: false },
+  );
+  assert.deepEqual(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/manifest.mpd', contentType: 'application/dash+xml', contentLength: 4096 }),
+    { kind: 'DASH', isDirect: false },
+  );
+  // Filter out HLS/DASH segment spam
+  assert.equal(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/seg001.ts', contentType: 'video/mp2t', contentLength: 1_500_000 }),
+    null,
+  );
+  assert.equal(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/chunk-04.m4s', contentType: 'video/iso.segment', contentLength: 1_200_000 }),
+    null,
+  );
+  // Filter out tiny ad/tracking videos < 500 KB
+  assert.equal(
+    classifyMediaCandidate({ url: 'https://cdn.site.com/pixel.mp4', contentType: 'video/mp4', contentLength: 120_000 }),
+    null,
+  );
+});
+
+test('formatNetscapeCookies formats Chrome cookie objects cleanly', () => {
+  const txt = formatNetscapeCookies([
+    {
+      domain: '.example.com',
+      path: '/',
+      secure: true,
+      expirationDate: 1900000000,
+      name: 'session_id',
+      value: 'abc123',
+    },
+    {
+      domain: 'video.example.com',
+      path: '/watch',
+      secure: false,
+      name: 'pref',
+      value: 'hd',
+    },
+  ]);
+  assert.match(txt, /^# Netscape HTTP Cookie File/);
+  assert.match(txt, /\.example\.com\tTRUE\t\/\tTRUE\t1900000000\tsession_id\tabc123/);
+  assert.match(txt, /video\.example\.com\tFALSE\t\/watch\tFALSE\t0\tpref\thd/);
+});
+
+test('upsertTabMedia deduplicates URLs, keeps largest size/latest headers, and caps at 25', () => {
+  let list = [];
+  list = upsertTabMedia(list, { url: 'https://cdn.site.com/a.mp4', kind: 'MP4', isDirect: true, contentLength: 1_000_000, referer: 'https://site.com/' });
+  list = upsertTabMedia(list, { url: 'https://cdn.site.com/a.mp4', kind: 'MP4', isDirect: true, contentLength: 5_000_000, referer: 'https://site.com/watch' });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].contentLength, 5_000_000);
+  assert.equal(list[0].referer, 'https://site.com/watch');
+
+  for (let i = 0; i < 30; i += 1) {
+    list = upsertTabMedia(list, { url: `https://cdn.site.com/v${i}.mp4`, kind: 'MP4', isDirect: true, contentLength: 2_000_000 });
+  }
+  assert.equal(list.length, 25);
+});
+
+test('extension manifest.json is valid MV3 with required permissions and existing files/icons', async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(extDir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.manifest_version, 3);
+  for (const perm of ['webRequest', 'tabs', 'contextMenus', 'cookies', 'storage', 'activeTab', 'notifications']) {
+    assert.ok(manifest.permissions.includes(perm), `Missing permission: ${perm}`);
+  }
+  assert.ok(manifest.host_permissions.includes('<all_urls>'));
+  assert.equal(manifest.background.type, 'module');
+
+  const filesToCheck = [
+    manifest.background.service_worker,
+    manifest.action.default_popup,
+    ...Object.values(manifest.icons),
+  ];
+  for (const rel of filesToCheck) {
+    await fs.access(path.join(extDir, rel));
+  }
+});

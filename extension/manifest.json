@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "ColabIDM — Cloud Compress & Fast Download",
+  "version": "1.0.0",
+  "description": "Detect videos on any website and compress them on your Google Colab GPU before fast multi-stream downloading.",
+  "permissions": [
+    "webRequest",
+    "tabs",
+    "contextMenus",
+    "cookies",
+    "storage",
+    "activeTab",
+    "notifications"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ColabIDM — Capture & Compress Videos",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
