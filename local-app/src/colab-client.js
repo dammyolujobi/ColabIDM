@@ -36,7 +36,7 @@ export class ColabClient {
     return `${this.baseUrl}/api/jobs/${encodeURIComponent(jobId)}/download`;
   }
 
-  async _request(method, pathname, body = undefined) {
+  async _request(method, pathname, body = undefined, attempt = 0) {
     if (!this.isConfigured()) {
       throw new ColabError('Colab is not connected. Paste a Connection Code first.', {
         statusCode: 503,
@@ -101,6 +101,11 @@ export class ColabClient {
         throw new ColabError('Colab request timed out', { statusCode: 504, code: 'TIMEOUT' });
       }
       const causeCode = err.cause?.code || '';
+      if (attempt === 0 && (causeCode === 'UND_ERR_SOCKET' || causeCode === 'ECONNRESET')) {
+        clearTimeout(timer);
+        await new Promise((r) => setTimeout(r, 400));
+        return this._request(method, pathname, body, 1);
+      }
       const causeMsg = err.cause?.message || err.message;
       if (causeCode === 'ENOTFOUND') {
         throw new ColabError(
