@@ -167,7 +167,12 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("yt-dlp", cmd[0])
         self.assertIn("--cookies", cmd)
         self.assertIn("/tmp/job/cookies.txt", cmd)
-        self.assertTrue(any("aria2c" in arg for arg in cmd))
+        self.assertIn("--concurrent-fragments", cmd)
+        self.assertIn("16", cmd)
+        self.assertIn("aria2c", cmd)
+        self.assertIn("dash,m3u8:native", cmd)
+        self.assertNotIn("http,https:aria2c", cmd)
+        self.assertTrue(any("-x 16 -s 16" in arg for arg in cmd))
         self.assertTrue(any("height<=1080" in arg for arg in cmd))
         # Prefer hardware-decodable codecs (h264) over CPU-heavy AV1 for fast GPU transcoding
         self.assertIn("-S", cmd)
@@ -188,6 +193,15 @@ class TestWorkerCore(unittest.TestCase):
         self.assertAlmostEqual(p["progress"], 50.0, places=1)
         s = worker_core.parse_ffmpeg_progress_line("speed=4.2x", 60.0)
         self.assertEqual(s, {"speed_text": "4.2x"})
+
+    def test_parse_fetch_progress_line_supports_aria2c_and_ytdlp(self):
+        a = worker_core.parse_fetch_progress_line("[#1a2b3c 120MiB/500MiB(24%) CN:16 DL:14.2MiB ETA:26s]")
+        self.assertEqual(a["progress"], 24.0)
+        self.assertEqual(a["speed_text"], "14.2MiB/s")
+
+        y = worker_core.parse_fetch_progress_line("[download]  42.5% of ~500.00MiB at   8.50MiB/s ETA 00:32")
+        self.assertEqual(y["progress"], 42.5)
+        self.assertEqual(y["speed_text"], "8.50MiB/s")
 
     def test_parse_byte_range(self):
         self.assertEqual(worker_core.parse_byte_range("bytes=0-99", 1000), (0, 99))

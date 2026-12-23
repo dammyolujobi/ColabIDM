@@ -53,6 +53,8 @@ def build_ytdlp_command(
         "yt-dlp",
         "--no-playlist",
         "--newline",
+        "--concurrent-fragments",
+        "16",
         "-f",
         fmt,
         "-S",
@@ -65,9 +67,11 @@ def build_ytdlp_command(
     if has_aria2c:
         cmd += [
             "--downloader",
-            "http,https:aria2c",
+            "aria2c",
+            "--downloader",
+            "dash,m3u8:native",
             "--downloader-args",
-            "aria2c:-x 8 -s 8 -k 1M --file-allocation=none",
+            "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1",
         ]
     hdrs = headers or {}
     if hdrs.get("referer"):
@@ -219,6 +223,24 @@ def build_ffmpeg_command(
         output_path,
     ]
     return cmd
+
+
+def parse_fetch_progress_line(line: str) -> Optional[Dict]:
+    if not line:
+        return None
+    out: Dict = {}
+    pm = re.search(r"(\d+(?:\.\d+)?)%", line)
+    if pm:
+        out["progress"] = min(100.0, float(pm.group(1)))
+    # aria2c format: "DL:14.2MiB" or "DL:850KiB"
+    aria_spd = re.search(r"DL:([0-9.]+[KMGTP]?i?B)\b", line)
+    if aria_spd:
+        out["speed_text"] = f"{aria_spd.group(1)}/s"
+    else:
+        yt_spd = re.search(r"at\s+([^\s]+/s)", line)
+        if yt_spd:
+            out["speed_text"] = yt_spd.group(1)
+    return out or None
 
 
 def parse_ffmpeg_progress_line(line: str, duration_sec: float) -> Optional[Dict]:
