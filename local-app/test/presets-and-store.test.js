@@ -8,6 +8,8 @@ import {
   resolvePreset,
   classifyUrlKind,
   defaultPresetForKind,
+  estimateCompressedBytes,
+  sanitizeFolderName,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
@@ -105,6 +107,43 @@ test('resolvePreset supports zstd universal lossless and smart format-aware pres
   assert.equal(resolvePreset('archive_zstd_repack').job_type, 'archive');
   assert.equal(resolvePreset('archive_zstd_repack').level, 12);
   assert.equal(resolvePreset('archive_zstd_ultra').level, 19);
+
+  // Lecture Audio-Only presets (video -> tiny Opus audio)
+  assert.equal(resolvePreset('video_audio_48k').job_type, 'video_audio');
+  assert.equal(resolvePreset('video_audio_48k').bitrate, '48k');
+  assert.equal(resolvePreset('video_audio_64k').job_type, 'video_audio');
+  assert.equal(resolvePreset('video_audio_64k').bitrate, '64k');
+});
+
+test('sanitizeFolderName strips traversal/forbidden chars and guards Windows reserved names', () => {
+  assert.equal(sanitizeFolderName('MIT 18.06: Linear Algebra / Fall 2026'), 'MIT 18.06_ Linear Algebra _ Fall 2026');
+  assert.equal(sanitizeFolderName('..'), 'Playlist');
+  assert.equal(sanitizeFolderName('CON'), '_CON');
+  assert.equal(sanitizeFolderName('   '), 'Playlist');
+});
+
+test('estimateCompressedBytes predicts realistic compressed sizes per preset and duration', () => {
+  // 1-hour lecture video (1 GB) -> 48k Opus audio (~21.6 MB)
+  const audioEst = estimateCompressedBytes({
+    sizeBytes: 1_000_000_000,
+    durationSec: 3600,
+    preset: resolvePreset('video_audio_48k'),
+  });
+  assert.ok(audioEst > 18_000_000 && audioEst < 26_000_000, `Expected ~21.6 MB, got ${audioEst}`);
+
+  // 100 MB PDF -> E-book ~30 MB
+  const pdfEst = estimateCompressedBytes({
+    sizeBytes: 100_000_000,
+    preset: resolvePreset('pdf_ebook'),
+  });
+  assert.ok(pdfEst > 20_000_000 && pdfEst < 45_000_000);
+
+  // 200 MB video -> 1080p Balanced ~55-90 MB
+  const vidEst = estimateCompressedBytes({
+    sizeBytes: 200_000_000,
+    preset: resolvePreset('1080p_balanced'),
+  });
+  assert.ok(vidEst > 40_000_000 && vidEst < 120_000_000);
 });
 
 test('classifyUrlKind and defaultPresetForKind route video, pdf, audio, image, archive, and general files', () => {

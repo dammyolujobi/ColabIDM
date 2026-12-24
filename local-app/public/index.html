@@ -108,9 +108,14 @@
       </div>
       <div class="modal-body">
         <label class="field">
-          <span>URL</span>
-          <input id="urlInput" type="url" placeholder="https://example.com/file.pdf, video.mp4, or page URL" required />
+          <span>URL <span class="opt">(file, video, or playlist)</span></span>
+          <div class="url-input-row">
+            <input id="urlInput" type="url" placeholder="https://example.com/file.pdf, video.mp4, or playlist URL" required />
+            <button id="probeUrlBtn" class="btn btn-ghost" type="button" title="Check original file size or playlist items before downloading">Preview</button>
+          </div>
         </label>
+
+        <div id="urlPreviewBox" class="preview-box" hidden></div>
 
         <label class="field">
           <span>Filename <span class="opt">(optional)</span></span>
@@ -147,6 +152,10 @@
                 <option value="480p_ultra_light">480p Ultra-Light (H.265, 64k audio)</option>
                 <option value="1080p_compatible">1080p Compatible (H.264)</option>
                 <option value="custom">Custom video…</option>
+              </optgroup>
+              <optgroup label="Lecture Audio-Only (95–98% Smaller)">
+                <option value="video_audio_48k">Lecture Audio-Only (Opus 48k, ~97% smaller)</option>
+                <option value="video_audio_64k">Video Audio-Only (Opus 64k, ~95% smaller)</option>
               </optgroup>
               <optgroup label="PDF &amp; Documents">
                 <option value="pdf_ebook">PDF E-book (150 DPI, crisp text)</option>
@@ -214,7 +223,7 @@
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-ghost" data-close="addUrlModal">Cancel</button>
-        <button type="submit" class="btn btn-primary">Download</button>
+        <button id="addUrlSubmitBtn" type="submit" class="btn btn-primary">Download</button>
       </div>
     </form>
   </dialog>

@@ -202,6 +202,8 @@ test('extension manifest, background, and popup wire downloads interception and 
   assert.match(popupHtml, /value="audio_opus_64k"/);
   assert.match(popupHtml, /value="image_webp_80"/);
   assert.match(popupHtml, /value="archive_zstd_repack"/);
+  assert.match(popupHtml, /value="video_audio_48k"/);
+  assert.match(popupHtml, /value="video_audio_64k"/);
 
   assert.match(bgSrc, /chrome\.windows\.create/);
   assert.match(bgSrc, /type:\s*['"]popup['"]/);

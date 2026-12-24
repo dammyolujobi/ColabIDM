@@ -125,6 +125,8 @@ Normally, Colab gives you a fresh tunnel URL every time a session restarts. To m
 | Category | Presets | Typical Savings |
 |---|---|---|
 | **Video (GPU H.265 / H.264)** | `4K Compressed`, `1440p Compressed`, `1080p Sharp`, `1080p Balanced` (default), `720p Data Saver`, `480p Ultra-Light`, `1080p Compatible (H.264)`, `Custom` | **50% – 90%** |
+| **Lecture Audio-Only** | `Lecture Audio-Only (Opus 48k)`, `Video Audio-Only (Opus 64k)` *(fetches audio stream only)* | **95% – 98%** |
+| **Playlists (Auto-Subfolder)** | Paste any playlist URL → click **Preview** → queues numbered files into `Downloads/ColabIDM/<Playlist Name>/` | **50% – 98%** |
 | **PDF & Textbooks** | `PDF E-book (150 DPI)` (default), `PDF Data Saver (72 DPI)` | **60% – 85%** |
 | **Audio & Lectures** | `Opus 64k` (default), `Opus 48k` (speech), `Opus 96k` (music) | **50% – 95%** |
 | **Images** | `WebP Quality 80` (default), `WebP Quality 60` | **50% – 85%** |

@@ -1111,3 +1111,140 @@ test('Smart format-aware auto-routing handles PDF, Audio (.opus), and .tar.gz (z
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });
+
+test('POST /api/probe previews direct file size and Colab playlists, and /api/capture-playlist saves into a dedicated folder', async () => {
+  const directBuf = Buffer.alloc(1024 * 1024, 0x25);
+  const directSrv = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': String(directBuf.length) });
+    res.end(req.method === 'HEAD' ? undefined : directBuf);
+  });
+  await new Promise((r) => directSrv.listen(0, '127.0.0.1', r));
+  const directPort = directSrv.address().port;
+
+  const opusPayload = Buffer.from('OggS-lecture-audio-only-bytes');
+  const colabJobs = new Map();
+  let seq = 0;
+
+  const colabSrv = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== 'Bearer tok_pl') {
+      res.writeHead(401); res.end(); return;
+    }
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', gpu: 'Tesla T4', nvenc: true, drive_mounted: false, free_disk_bytes: 1e10, active_jobs: 0 }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/probe') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        kind: 'playlist',
+        title: 'MIT 18.06: Linear Algebra',
+        count: 2,
+        entries: [
+          { index: 1, title: 'Lecture 1', url: 'https://www.youtube.com/watch?v=lec1', duration_sec: 3000 },
+          { index: 2, title: 'Lecture 2', url: 'https://www.youtube.com/watch?v=lec2', duration_sec: 3200 },
+        ],
+      }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/api/jobs') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const id = `pl_${++seq}`;
+      colabJobs.set(id, { id, filename: body.filename.replace(/\.[^.]+$/, '') + '.opus' });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id, status: 'queued' }));
+      return;
+    }
+    const gm = /^\/api\/jobs\/([^/]+)$/.exec(u.pathname);
+    if (gm && req.method === 'GET') {
+      const j = colabJobs.get(gm[1]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: j.id, job_type: 'video_audio', compressed_encoding: null, status: 'ready',
+        stage_progress: 100, original_bytes: 500_000, output_bytes: opusPayload.length, filename: j.filename,
+      }));
+      return;
+    }
+    if (gm && req.method === 'DELETE') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ deleted: true }));
+      return;
+    }
+    const dm = /^\/api\/jobs\/([^/]+)\/download$/.exec(u.pathname);
+    if (dm && (req.method === 'GET' || req.method === 'HEAD')) {
+      res.writeHead(200, { 'Content-Type': 'audio/ogg', 'Accept-Ranges': 'bytes', 'Content-Length': String(opusPayload.length) });
+      res.end(req.method === 'HEAD' ? undefined : opusPayload);
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((r) => colabSrv.listen(0, '127.0.0.1', r));
+  const colabPort = colabSrv.address().port;
+
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'colabidm-pl-'));
+  const dlDir = path.join(tmp, 'downloads');
+  const app = createAppServer({ dataDir: path.join(tmp, 'data'), publicDir: tmp, port: 0, pollIntervalMs: 25 });
+  const { baseUrl } = await app.start();
+
+  try {
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ downloadDir: dlDir }),
+    });
+    await fetch(`${baseUrl}/api/colab/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connectionCode: `colabidm://http://127.0.0.1:${colabPort}#tok_pl` }),
+    });
+
+    // 1. Direct file probe (local HEAD)
+    const p1 = await (await fetch(`${baseUrl}/api/probe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: `http://127.0.0.1:${directPort}/book.pdf` }),
+    })).json();
+    assert.equal(p1.kind, 'single');
+    assert.equal(p1.sizeBytes, directBuf.length);
+    assert.equal(p1.recommendedPresetId, 'pdf_ebook');
+    assert.ok(p1.estimatedBytes > 0 && p1.estimatedBytes < directBuf.length);
+
+    // 2. Playlist probe via Colab
+    const p2 = await (await fetch(`${baseUrl}/api/probe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: 'https://www.youtube.com/playlist?list=PL_MIT1806' }),
+    })).json();
+    assert.equal(p2.kind, 'playlist');
+    assert.equal(p2.count, 2);
+    assert.equal(p2.folderName, 'MIT 18.06_ Linear Algebra');
+
+    // 3. Queue entire playlist into its dedicated folder with video_audio_48k
+    const capRes = await fetch(`${baseUrl}/api/capture-playlist`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        playlistTitle: p2.title,
+        entries: p2.entries,
+        presetId: 'video_audio_48k',
+      }),
+    });
+    assert.equal(capRes.status, 201);
+    const { folderName, jobs: queuedJobs } = await capRes.json();
+    assert.equal(folderName, 'MIT 18.06_ Linear Algebra');
+    assert.equal(queuedJobs.length, 2);
+
+    const d1 = await waitForJob(baseUrl, queuedJobs[0].id, (j) => j.status === 'completed');
+    const d2 = await waitForJob(baseUrl, queuedJobs[1].id, (j) => j.status === 'completed');
+    const expectedFolder = path.join(dlDir, 'MIT 18.06_ Linear Algebra');
+    assert.equal(path.dirname(d1.filePath), expectedFolder);
+    assert.equal(path.dirname(d2.filePath), expectedFolder);
+    assert.match(path.basename(d1.filePath), /^01 - Lecture 1\.opus$/);
+    assert.match(path.basename(d2.filePath), /^02 - Lecture 2\.opus$/);
+  } finally {
+    await app.stop();
+    await new Promise((r) => colabSrv.close(r));
+    await new Promise((r) => directSrv.close(r));
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

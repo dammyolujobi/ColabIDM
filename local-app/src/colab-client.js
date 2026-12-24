@@ -36,7 +36,7 @@ export class ColabClient {
     return `${this.baseUrl}/api/jobs/${encodeURIComponent(jobId)}/download`;
   }
 
-  async _request(method, pathname, body = undefined, attempt = 0) {
+  async _request(method, pathname, body = undefined, attempt = 0, timeoutOverrideMs = null) {
     if (!this.isConfigured()) {
       throw new ColabError('Colab is not connected. Paste a Connection Code first.', {
         statusCode: 503,
@@ -45,7 +45,7 @@ export class ColabClient {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutOverrideMs || this.timeoutMs);
 
     try {
       const headers = {
@@ -124,6 +124,10 @@ export class ColabClient {
 
   checkHealth() {
     return this._request('GET', '/api/health');
+  }
+
+  probeUrl(payload) {
+    return this._request('POST', '/api/probe', payload, 0, 30000);
   }
 
   createJob(payload) {

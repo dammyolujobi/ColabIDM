@@ -137,6 +137,18 @@ export const PRESETS = Object.freeze({
     job_type: 'archive',
     level: 19,
   }),
+  'video_audio_48k': Object.freeze({
+    id: 'video_audio_48k',
+    label: 'Lecture Audio-Only (Opus 48k • ~97% Smaller)',
+    job_type: 'video_audio',
+    bitrate: '48k',
+  }),
+  'video_audio_64k': Object.freeze({
+    id: 'video_audio_64k',
+    label: 'Video Audio-Only (Opus 64k • ~95% Smaller)',
+    job_type: 'video_audio',
+    bitrate: '64k',
+  }),
 });
 
 const ALLOWED_CODECS = new Set(['h265', 'h264']);
@@ -239,6 +251,73 @@ export function defaultPresetForKind(kind, config = null) {
     default:
       return config?.defaultFilePreset || 'zstd_balanced';
   }
+}
+
+export function sanitizeFolderName(rawName, fallback = 'Playlist') {
+  let name = String(rawName || '').trim();
+  name = name.replace(/[/\\<>:"|?*\x00-\x1f]/g, '_');
+  name = name.replace(/^[. ]+|[. ]+$/g, '').trim();
+  if (!name || name === '.' || name === '..') {
+    return fallback;
+  }
+  const firstSegment = name.split('.')[0];
+  if (WINDOWS_RESERVED.test(firstSegment)) {
+    name = `_${name}`;
+  }
+  if (name.length > 80) {
+    name = name.slice(0, 80).replace(/[. ]+$/g, '') || fallback;
+  }
+  return name;
+}
+
+export function estimateCompressedBytes({ sizeBytes = 0, durationSec = 0, preset = null } = {}) {
+  const orig = Math.max(0, Number(sizeBytes) || 0);
+  const dur = Math.max(0, Number(durationSec) || 0);
+  if (!preset || typeof preset !== 'object') {
+    return orig;
+  }
+
+  const jt = preset.job_type || 'video';
+  if (jt === 'video_audio' || jt === 'audio') {
+    const kbps = parseInt(String(preset.bitrate || '64k'), 10) || 64;
+    if (dur > 0) {
+      const est = Math.round((kbps * 1000 / 8) * dur);
+      return orig > 0 ? Math.min(orig, est) : est;
+    }
+    if (orig > 0) {
+      return Math.round(orig * (jt === 'video_audio' ? 0.04 : 0.25));
+    }
+    return 0;
+  }
+
+  if (orig <= 0) return 0;
+
+  if (jt === 'pdf') {
+    return Math.round(orig * (preset.pdf_setting === '/screen' ? 0.22 : 0.32));
+  }
+  if (jt === 'image') {
+    return Math.round(orig * ((Number(preset.quality) || 80) <= 65 ? 0.25 : 0.35));
+  }
+  if (jt === 'archive') {
+    return Math.round(orig * ((Number(preset.level) || 12) >= 19 ? 0.72 : 0.78));
+  }
+  if (jt === 'file') {
+    return Math.round(orig * 0.40);
+  }
+
+  // Video preset estimation
+  if (preset.target_mb && Number(preset.target_mb) > 0) {
+    return Math.min(orig, Math.round(Number(preset.target_mb) * 1024 * 1024));
+  }
+  const maxH = Number(preset.max_height) || 1080;
+  const q = Number(preset.quality) || 28;
+  let ratio = 0.38;
+  if (maxH <= 480) ratio = 0.18;
+  else if (maxH <= 720) ratio = 0.28;
+  else if (maxH <= 1080) ratio = q <= 24 ? 0.58 : (preset.codec === 'h264' ? 0.50 : 0.38);
+  else if (maxH <= 1440) ratio = 0.50;
+  else ratio = 0.48;
+  return Math.round(orig * ratio);
 }
 
 export function resolvePreset(presetId = '1080p_balanced', customOverrides = null) {

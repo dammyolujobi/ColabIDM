@@ -285,6 +285,58 @@ class TestWorkerCore(unittest.TestCase):
         self.assertIn("build_audio_opus_command", all_source)
         self.assertIn("build_image_webp_command", all_source)
         self.assertIn("zstd+gzip", all_source)
+        # Lecture Audio-Only + Playlist/Size Probe
+        self.assertIn('"/api/probe"', all_source)
+        self.assertIn("build_ytdlp_audio_only_command", all_source)
+        self.assertIn("build_ytdlp_probe_command", all_source)
+        self.assertIn("parse_ytdlp_probe_json", all_source)
+        self.assertIn('"video_audio"', all_source)
+
+    def test_build_ytdlp_audio_only_command(self):
+        cmd = worker_core.build_ytdlp_audio_only_command(
+            "https://www.youtube.com/watch?v=abc",
+            "/tmp/job/source.%(ext)s",
+            headers={"referer": "https://www.youtube.com/", "user_agent": "Mozilla/5.0"},
+            cookies_path="/tmp/job/cookies.txt",
+        )
+        self.assertEqual(cmd[0], "yt-dlp")
+        self.assertIn("--no-playlist", cmd)
+        self.assertIn("-f", cmd)
+        self.assertIn("bestaudio/best", cmd)
+        self.assertIn("--cookies", cmd)
+        self.assertEqual(cmd[-1], "https://www.youtube.com/watch?v=abc")
+
+    def test_build_ytdlp_probe_command_and_parse(self):
+        cmd = worker_core.build_ytdlp_probe_command("https://www.youtube.com/playlist?list=PL123")
+        self.assertEqual(cmd[0], "yt-dlp")
+        self.assertIn("--flat-playlist", cmd)
+        self.assertIn("--dump-single-json", cmd)
+        self.assertIn("--playlist-end", cmd)
+
+        pl = worker_core.parse_ytdlp_probe_json({
+            "_type": "playlist",
+            "title": "MIT Linear Algebra",
+            "entries": [
+                {"id": "v1", "title": "Lecture 1", "url": "https://www.youtube.com/watch?v=v1", "duration": 2900},
+                {"id": "v2", "title": "Lecture 2", "webpage_url": "https://www.youtube.com/watch?v=v2", "duration": 3100},
+            ],
+        })
+        self.assertEqual(pl["kind"], "playlist")
+        self.assertEqual(pl["title"], "MIT Linear Algebra")
+        self.assertEqual(pl["count"], 2)
+        self.assertEqual(pl["entries"][0]["url"], "https://www.youtube.com/watch?v=v1")
+        self.assertEqual(pl["entries"][1]["title"], "Lecture 2")
+
+        single = worker_core.parse_ytdlp_probe_json({
+            "title": "Big Buck Bunny",
+            "duration": 600,
+            "filesize_approx": 150_000_000,
+            "ext": "mp4",
+        })
+        self.assertEqual(single["kind"], "single")
+        self.assertEqual(single["size_bytes"], 150_000_000)
+        self.assertEqual(single["duration_sec"], 600.0)
+        self.assertEqual(single["filename"], "Big Buck Bunny.mp4")
 
     def test_build_pdf_gs_command(self):
         cmd = worker_core.build_pdf_gs_command("/tmp/book.pdf", "/tmp/book_opt.pdf", "/ebook")

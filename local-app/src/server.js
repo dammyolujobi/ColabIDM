@@ -11,6 +11,8 @@ import {
   resolvePreset,
   classifyUrlKind,
   defaultPresetForKind,
+  estimateCompressedBytes,
+  sanitizeFolderName,
   isDirectDownloadableUrl,
   parseConnectionCode,
   sanitizeFilename,
@@ -254,12 +256,15 @@ export function createAppServer({
   function runLocalDownload(job, { url, headers, resumeStatePath = null, downloadFilename = null }) {
     const run = (async () => {
       const cfg = store.getConfig();
+      const targetDir = job.subfolder
+        ? path.join(cfg.downloadDir, sanitizeFolderName(job.subfolder))
+        : cfg.downloadDir;
       const downloadStart = resumeStatePath
         ? downloader.resume(job.id, { statePath: resumeStatePath, url, headers })
         : downloader.start({
             id: job.id,
             url,
-            destDir: cfg.downloadDir,
+            destDir: targetDir,
             filename: downloadFilename || job.filename,
             headers,
             connections: cfg.connections,
@@ -291,7 +296,7 @@ export function createAppServer({
             error: null,
           });
 
-          const destPath = await getUniqueFilePath(cfg.downloadDir, latest.filename, null, '');
+          const destPath = await getUniqueFilePath(targetDir, latest.filename, null, '');
           const unpackFn = isGzipRepack ? unpackZstdToGzipFile : unpackZstdFile;
           const unpacked = await unpackFn(result.filePath, destPath, (pct) => {
             const cur = store.getJob(job.id);
@@ -716,6 +721,184 @@ export function createAppServer({
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/probe') {
+        const body = await readJsonBody(req);
+        const rawUrl = String(body.url || '').trim();
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(rawUrl);
+          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            throw new Error('Invalid protocol');
+          }
+        } catch {
+          sendJson(res, 400, { error: 'Please provide a valid http:// or https:// URL.' }, corsOrigin);
+          return;
+        }
+
+        const cfg = store.getConfig();
+        const looksLikePlaylist = /[?&]list=|\/playlist\b/i.test(rawUrl);
+
+        if (!looksLikePlaylist && isDirectDownloadableUrl(rawUrl)) {
+          let sizeBytes = 0;
+          let contentType = '';
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 5000);
+          try {
+            const headRes = await fetch(rawUrl, { method: 'HEAD', redirect: 'follow', signal: ctrl.signal });
+            contentType = headRes.headers.get('content-type') || '';
+            sizeBytes = Number(headRes.headers.get('content-length')) || 0;
+          } catch {
+            // Fall back to URL-only classification
+          } finally {
+            clearTimeout(t);
+          }
+          const kind = classifyUrlKind(rawUrl, contentType);
+          const recommendedPresetId = body.presetId && PRESETS[body.presetId]
+            ? body.presetId
+            : defaultPresetForKind(kind, cfg);
+          const preset = resolvePreset(recommendedPresetId);
+          const estimatedBytes = estimateCompressedBytes({ sizeBytes, preset });
+          const filename = deriveFilenameFromUrl(rawUrl, kind === 'video' ? '.mp4' : '');
+          sendJson(res, 200, {
+            kind: 'single',
+            urlKind: kind,
+            title: filename,
+            filename,
+            sizeBytes,
+            durationSec: 0,
+            contentType,
+            recommendedPresetId,
+            estimatedBytes,
+          }, corsOrigin);
+          return;
+        }
+
+        if (!colab.isConfigured()) {
+          sendJson(res, 503, { error: 'Connect Colab first to inspect video pages and playlists.' }, corsOrigin);
+          return;
+        }
+
+        try {
+          const remote = await colab.probeUrl({
+            url: rawUrl,
+            headers: body.headers && typeof body.headers === 'object' ? body.headers : {},
+            cookies: typeof body.cookies === 'string' ? body.cookies : null,
+            max_items: Number(body.maxItems) || 50,
+          });
+          if (remote.kind === 'playlist') {
+            const folderName = sanitizeFolderName(remote.title || 'Playlist');
+            sendJson(res, 200, {
+              kind: 'playlist',
+              title: remote.title || 'Playlist',
+              folderName,
+              count: Number(remote.count) || (remote.entries || []).length,
+              entries: Array.isArray(remote.entries) ? remote.entries : [],
+            }, corsOrigin);
+            return;
+          }
+          const recommendedPresetId = body.presetId && PRESETS[body.presetId]
+            ? body.presetId
+            : cfg.defaultPreset;
+          const preset = resolvePreset(recommendedPresetId);
+          const sizeBytes = Number(remote.size_bytes) || 0;
+          const durationSec = Number(remote.duration_sec) || 0;
+          const estimatedBytes = estimateCompressedBytes({ sizeBytes, durationSec, preset });
+          sendJson(res, 200, {
+            kind: 'single',
+            urlKind: 'video',
+            title: remote.title || 'video',
+            filename: remote.filename || deriveFilenameFromUrl(rawUrl, '.mp4'),
+            sizeBytes,
+            durationSec,
+            recommendedPresetId,
+            estimatedBytes,
+          }, corsOrigin);
+        } catch (err) {
+          const code = err instanceof ColabError ? err.statusCode : 502;
+          sendJson(res, code, { error: err.message }, corsOrigin);
+        }
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/capture-playlist') {
+        const body = await readJsonBody(req);
+        if (!colab.isConfigured()) {
+          sendJson(res, 503, { error: 'Colab is not connected. Paste your Colab Connection Code first.' }, corsOrigin);
+          return;
+        }
+        const entries = Array.isArray(body.entries) ? body.entries.slice(0, 100) : [];
+        if (entries.length === 0) {
+          sendJson(res, 400, { error: 'Playlist has no downloadable entries.' }, corsOrigin);
+          return;
+        }
+        let preset;
+        try {
+          const cfg = store.getConfig();
+          preset = resolvePreset(body.presetId || cfg.defaultPreset, body.customPreset || null);
+        } catch (err) {
+          sendJson(res, 400, { error: err.message }, corsOrigin);
+          return;
+        }
+
+        const folderName = sanitizeFolderName(body.playlistTitle || 'Playlist');
+        const jobType = preset.job_type || 'video';
+        const ext = jobType === 'video_audio' ? '.opus' : (jobType === 'video' ? '.mp4' : '');
+        const padWidth = Math.max(2, String(entries.length).length);
+        const rawCookies = typeof body.cookies === 'string' && body.cookies.trim() ? body.cookies : null;
+        const queuedJobs = [];
+
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          const entryUrl = String(entry?.url || '').trim();
+          let parsedEntryUrl;
+          try {
+            parsedEntryUrl = new URL(entryUrl);
+            if (parsedEntryUrl.protocol !== 'http:' && parsedEntryUrl.protocol !== 'https:') continue;
+          } catch {
+            continue;
+          }
+          const num = String(entry.index || (i + 1)).padStart(padWidth, '0');
+          const rawTitle = String(entry.title || `Item ${num}`).trim();
+          const filename = sanitizeFilename(`${num} - ${rawTitle}`, ext);
+          const id = crypto.randomUUID().slice(0, 12);
+          if (rawCookies) transientCookies.set(id, rawCookies);
+
+          const job = await saveAndBroadcastJob({
+            id,
+            url: entryUrl,
+            domain: parsedEntryUrl.hostname.replace(/^www\./, ''),
+            filename,
+            subfolder: folderName,
+            mode: 'colab',
+            jobType,
+            compressedEncoding: null,
+            preset,
+            saveToDrive: Boolean(body.saveToDrive && colabStatus.drive_mounted),
+            headers: body.headers && typeof body.headers === 'object' ? body.headers : {},
+            status: 'queued',
+            stageProgress: 0,
+            originalBytes: 0,
+            outputBytes: 0,
+            downloadedBytes: 0,
+            bytesSaved: 0,
+            speedBps: 0,
+            speedText: '',
+            etaSeconds: null,
+            segments: [],
+            filePath: null,
+            drivePath: null,
+            statePath: null,
+            colabJobId: null,
+            error: null,
+          });
+          queuedJobs.push(sanitizeJobForClient(job));
+          startColabJob(job);
+        }
+
+        sendJson(res, 201, { folderName, count: queuedJobs.length, jobs: queuedJobs }, corsOrigin);
+        return;
+      }
+
       if (req.method === 'POST' && pathname === '/api/capture') {
         const body = await readJsonBody(req);
         const rawUrl = String(body.url || '').trim();
@@ -775,6 +958,7 @@ export function createAppServer({
           url: rawUrl,
           domain: parsedUrl.hostname.replace(/^www\./, ''),
           filename,
+          subfolder: body.subfolder ? sanitizeFolderName(body.subfolder) : null,
           mode,
           jobType,
           compressedEncoding: null,

@@ -15,6 +15,7 @@ const state = {
   filter: isPopupMode ? 'active' : 'all',
   expandedSegments: new Set(),
   userTouchedPreset: false,
+  lastProbe: null,
 };
 
 if (isPopupMode) {
@@ -40,6 +41,9 @@ const el = {
   addUrlModal: document.getElementById('addUrlModal'),
   addUrlForm: document.getElementById('addUrlForm'),
   urlInput: document.getElementById('urlInput'),
+  probeUrlBtn: document.getElementById('probeUrlBtn'),
+  urlPreviewBox: document.getElementById('urlPreviewBox'),
+  addUrlSubmitBtn: document.getElementById('addUrlSubmitBtn'),
   filenameInput: document.getElementById('filenameInput'),
   directModeCard: document.getElementById('directModeCard'),
   directModeRadio: document.getElementById('directModeRadio'),
@@ -165,7 +169,7 @@ function renderStatus() {
 }
 
 function fileTypeIconSvg(job) {
-  const kind = job.jobType || classifyUrlKindClient(job.filename || job.url || '');
+  const kind = job.jobType === 'video_audio' ? 'audio' : (job.jobType || classifyUrlKindClient(job.filename || job.url || ''));
   const paths = {
     video: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-2.5v9L17 14"/>',
     pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
@@ -183,6 +187,7 @@ function stageBadgeText(job) {
     case 'fetching': return 'Colab Fetching';
     case 'compressing': {
       const labels = {
+        video_audio: 'Extracting Audio',
         pdf: 'Optimizing PDF',
         audio: 'Opus Compressing',
         image: 'WebP Optimizing',
@@ -353,6 +358,7 @@ function renderJobs() {
 
       const presetLabel = job.mode === 'direct' ? 'Direct' : (job.preset?.label || 'Colab');
       const shortSavings = savingsText ? `-${savingsText.replace(/\s*saved$/i, '')}` : '';
+      const folderPart = job.subfolder ? `<span class="meta-sep">·</span><span title="Saved in subfolder">${escapeHtml(job.subfolder)}/</span>` : '';
       const drivePart = job.drivePath ? `<span class="meta-sep">·</span><span>Drive</span>` : '';
 
       const wrapper = document.createElement('div');
@@ -365,6 +371,7 @@ function renderJobs() {
               <div class="job-meta">
                 <span class="status-label badge-${escapeHtml(job.status)}"><span class="status-dot"></span>${escapeHtml(stageBadgeText(job))}</span>
                 ${job.domain ? `<span class="meta-sep">·</span><span>${escapeHtml(job.domain)}</span>` : ''}
+                ${folderPart}
                 <span class="meta-sep">·</span><span>${escapeHtml(presetLabel)}</span>
                 ${drivePart}
                 <span class="job-size"${sizeText ? '' : ' hidden'}>${escapeHtml(sizeText)}</span>
@@ -477,10 +484,61 @@ el.colabForm.addEventListener('submit', async (e) => {
   }
 });
 
+function estimateClientBytes(sizeBytes, durationSec, presetId) {
+  const presets = state.status?.presets || {};
+  const preset = presets[presetId];
+  if (!preset) return 0;
+  const jt = preset.job_type || 'video';
+  if (jt === 'video_audio' || jt === 'audio') {
+    const kbps = parseInt(String(preset.bitrate || '64k'), 10) || 64;
+    if (durationSec > 0) return Math.round((kbps * 1000 / 8) * durationSec);
+    return sizeBytes > 0 ? Math.round(sizeBytes * (jt === 'video_audio' ? 0.04 : 0.25)) : 0;
+  }
+  if (sizeBytes <= 0) return 0;
+  if (jt === 'pdf') return Math.round(sizeBytes * (preset.pdf_setting === '/screen' ? 0.22 : 0.32));
+  if (jt === 'image') return Math.round(sizeBytes * ((preset.quality || 80) <= 65 ? 0.25 : 0.35));
+  if (jt === 'archive') return Math.round(sizeBytes * ((preset.level || 12) >= 19 ? 0.72 : 0.78));
+  if (jt === 'file') return Math.round(sizeBytes * 0.40);
+  const maxH = preset.max_height || 1080;
+  const q = preset.quality || 28;
+  const ratio = maxH <= 480 ? 0.18 : maxH <= 720 ? 0.28 : maxH <= 1080 ? (q <= 24 ? 0.58 : 0.38) : 0.48;
+  return Math.round(sizeBytes * ratio);
+}
+
+function renderUrlPreview() {
+  const probe = state.lastProbe;
+  if (!probe) {
+    el.urlPreviewBox.hidden = true;
+    el.addUrlSubmitBtn.textContent = 'Download';
+    return;
+  }
+  el.urlPreviewBox.hidden = false;
+  if (probe.kind === 'playlist') {
+    el.urlPreviewBox.innerHTML = `
+      <strong>Playlist detected: ${escapeHtml(probe.title)}</strong>
+      <span>${probe.count} items · Saves into dedicated folder <code>${escapeHtml(probe.folderName)}/</code></span>
+    `;
+    el.addUrlSubmitBtn.textContent = `Download Playlist (${probe.count})`;
+    return;
+  }
+  el.addUrlSubmitBtn.textContent = 'Download';
+  const est = estimateClientBytes(probe.sizeBytes || 0, probe.durationSec || 0, el.presetSelect.value) || probe.estimatedBytes || 0;
+  const savings = formatSavings(probe.sizeBytes || 0, est);
+  const sizeLine = probe.sizeBytes > 0
+    ? `Original: <strong>${formatBytes(probe.sizeBytes)}</strong>${est > 0 ? ` → Est. <strong>~${formatBytes(est)}</strong>${savings ? ` <span class="savings-chip">-${savings.replace(/\s*saved$/i, '')}</span>` : ''}` : ''}`
+    : (est > 0 ? `Est. compressed size: <strong>~${formatBytes(est)}</strong>` : 'Size will be detected on Colab');
+  el.urlPreviewBox.innerHTML = `
+    <strong>${escapeHtml(probe.title || probe.filename || 'File ready')}</strong>
+    <span>${sizeLine}</span>
+  `;
+}
+
 document.getElementById('openAddBtn').addEventListener('click', () => {
   el.addUrlError.hidden = true;
   el.addUrlForm.reset();
   state.userTouchedPreset = false;
+  state.lastProbe = null;
+  renderUrlPreview();
   if (state.status?.config?.defaultPreset) {
     el.presetSelect.value = state.status.config.defaultPreset;
   }
@@ -491,7 +549,36 @@ document.getElementById('openAddBtn').addEventListener('click', () => {
   el.addUrlModal.showModal();
 });
 
-el.urlInput.addEventListener('input', updateDirectModeAvailability);
+el.urlInput.addEventListener('input', () => {
+  state.lastProbe = null;
+  renderUrlPreview();
+  updateDirectModeAvailability();
+});
+
+el.probeUrlBtn.addEventListener('click', async () => {
+  const raw = el.urlInput.value.trim();
+  if (!raw) return;
+  el.addUrlError.hidden = true;
+  el.probeUrlBtn.disabled = true;
+  el.probeUrlBtn.textContent = 'Checking…';
+  try {
+    const data = await api('POST', '/api/probe', { url: raw, presetId: state.userTouchedPreset ? el.presetSelect.value : undefined });
+    state.lastProbe = data;
+    if (data.kind === 'single' && data.recommendedPresetId && !state.userTouchedPreset) {
+      el.presetSelect.value = data.recommendedPresetId;
+      el.customPresetFields.hidden = el.presetSelect.value !== 'custom';
+    }
+    renderUrlPreview();
+  } catch (err) {
+    state.lastProbe = null;
+    renderUrlPreview();
+    el.addUrlError.textContent = err.message;
+    el.addUrlError.hidden = false;
+  } finally {
+    el.probeUrlBtn.disabled = false;
+    el.probeUrlBtn.textContent = 'Preview';
+  }
+});
 
 el.addUrlForm.querySelectorAll('input[name="mode"]').forEach((r) => {
   r.addEventListener('change', () => {
@@ -503,12 +590,43 @@ el.addUrlForm.querySelectorAll('input[name="mode"]').forEach((r) => {
 el.presetSelect.addEventListener('change', () => {
   state.userTouchedPreset = true;
   el.customPresetFields.hidden = el.presetSelect.value !== 'custom';
+  renderUrlPreview();
 });
 
 el.addUrlForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   el.addUrlError.hidden = true;
   const mode = el.addUrlForm.querySelector('input[name="mode"]:checked')?.value || 'colab';
+
+  // If a playlist was probed, queue all entries into its dedicated folder!
+  if (mode === 'colab' && state.lastProbe?.kind === 'playlist' && state.lastProbe.entries?.length > 0) {
+    const plPayload = {
+      playlistTitle: state.lastProbe.title,
+      entries: state.lastProbe.entries,
+      presetId: el.presetSelect.value,
+      saveToDrive: el.saveToDriveCheck.checked,
+    };
+    if (el.presetSelect.value === 'custom') {
+      plPayload.customPreset = {
+        max_height: Number(el.customHeight.value),
+        codec: el.customCodec.value,
+        quality: Number(el.customQuality.value),
+        audio_bitrate: el.customAudio.value,
+        target_mb: el.customTargetMb.value ? Number(el.customTargetMb.value) : null,
+      };
+    }
+    try {
+      const { jobs } = await api('POST', '/api/capture-playlist', plPayload);
+      for (const j of jobs || []) state.jobs.set(j.id, j);
+      renderJobs();
+      el.addUrlModal.close();
+    } catch (err) {
+      el.addUrlError.textContent = err.message;
+      el.addUrlError.hidden = false;
+    }
+    return;
+  }
+
   const payload = {
     url: el.urlInput.value.trim(),
     filename: el.filenameInput.value.trim() || undefined,

@@ -152,6 +152,116 @@ def swap_filename_extension(filename: str, new_ext: str) -> str:
     return f"{stem}{ext}"
 
 
+def build_ytdlp_audio_only_command(
+    url: str,
+    output_template: str,
+    headers: Optional[Dict[str, str]] = None,
+    cookies_path: Optional[str] = None,
+) -> List[str]:
+    cmd = [
+        "yt-dlp",
+        "--no-playlist",
+        "--newline",
+        "-f",
+        "bestaudio/best",
+        "-o",
+        output_template,
+    ]
+    hdrs = headers or {}
+    if hdrs.get("referer"):
+        cmd += ["--referer", hdrs["referer"]]
+    if hdrs.get("user_agent"):
+        cmd += ["--user-agent", hdrs["user_agent"]]
+    if cookies_path:
+        cmd += ["--cookies", cookies_path]
+    cmd.append(url)
+    return cmd
+
+
+def build_ytdlp_probe_command(
+    url: str,
+    max_items: int = 50,
+    headers: Optional[Dict[str, str]] = None,
+    cookies_path: Optional[str] = None,
+) -> List[str]:
+    cap = max(1, min(200, int(max_items or 50)))
+    cmd = [
+        "yt-dlp",
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--playlist-end",
+        str(cap),
+    ]
+    hdrs = headers or {}
+    if hdrs.get("referer"):
+        cmd += ["--referer", hdrs["referer"]]
+    if hdrs.get("user_agent"):
+        cmd += ["--user-agent", hdrs["user_agent"]]
+    if cookies_path:
+        cmd += ["--cookies", cookies_path]
+    cmd.append(url)
+    return cmd
+
+
+def parse_ytdlp_probe_json(info: Dict) -> Dict:
+    if not isinstance(info, dict):
+        return {"kind": "single", "title": "", "filename": "", "size_bytes": 0, "duration_sec": 0.0}
+
+    raw_entries = info.get("entries")
+    if info.get("_type") == "playlist" or (isinstance(raw_entries, list) and len(raw_entries) > 0):
+        entries = []
+        for idx, item in enumerate(raw_entries or []):
+            if not isinstance(item, dict):
+                continue
+            entry_url = item.get("webpage_url") or item.get("url") or ""
+            if entry_url and not str(entry_url).startswith(("http://", "https://")):
+                entry_id = item.get("id") or entry_url
+                ie = str(info.get("extractor_key") or info.get("extractor") or "").lower()
+                if "youtube" in ie:
+                    entry_url = f"https://www.youtube.com/watch?v={entry_id}"
+            if not str(entry_url).startswith(("http://", "https://")):
+                continue
+            entries.append({
+                "index": idx + 1,
+                "title": str(item.get("title") or f"Item {idx + 1}").strip(),
+                "url": str(entry_url),
+                "duration_sec": float(item.get("duration") or 0.0),
+            })
+        return {
+            "kind": "playlist",
+            "title": str(info.get("title") or "Playlist").strip(),
+            "count": len(entries),
+            "entries": entries,
+        }
+
+    size_bytes = int(info.get("filesize") or info.get("filesize_approx") or 0)
+    if size_bytes <= 0 and isinstance(info.get("formats"), list):
+        best_v = 0
+        best_a = 0
+        for fmt in info["formats"]:
+            if not isinstance(fmt, dict):
+                continue
+            fs = int(fmt.get("filesize") or fmt.get("filesize_approx") or 0)
+            if fs <= 0:
+                continue
+            if fmt.get("vcodec") not in (None, "none"):
+                best_v = max(best_v, fs)
+            elif fmt.get("acodec") not in (None, "none"):
+                best_a = max(best_a, fs)
+        size_bytes = best_v + best_a
+
+    title = str(info.get("title") or "video").strip()
+    ext = str(info.get("ext") or "mp4").strip().lstrip(".") or "mp4"
+    return {
+        "kind": "single",
+        "title": title,
+        "filename": f"{title}.{ext}",
+        "size_bytes": size_bytes,
+        "duration_sec": float(info.get("duration") or 0.0),
+    }
+
+
 def build_ytdlp_command(
     url: str,
     output_template: str,
