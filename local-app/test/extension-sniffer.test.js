@@ -11,6 +11,7 @@ import {
   shouldInterceptBrowserDownload,
   upsertTabMedia,
 } from '../../extension/lib/sniffer.js';
+import { extractYouTubeVideoInfo } from '../../extension/lib/youtube-hover.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extDir = path.resolve(__dirname, '..', '..', 'extension');
@@ -214,4 +215,29 @@ test('extension manifest, background, and popup wire downloads interception and 
 
   const popupJs = await fs.readFile(path.join(extDir, 'popup.js'), 'utf8');
   assert.match(popupJs, /OPEN_OR_FOCUS_UI/);
+});
+
+test('extractYouTubeVideoInfo parses watch and shorts links and rejects non-video URLs', () => {
+  assert.deepEqual(
+    extractYouTubeVideoInfo('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&pp=ygU', '  My Great Video  '),
+    { videoId: 'dQw4w9WgXcQ', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'My Great Video' },
+  );
+  assert.deepEqual(
+    extractYouTubeVideoInfo('https://www.youtube.com/shorts/abc123XYZ_-?feature=share', 'Quick Short'),
+    { videoId: 'abc123XYZ_-', url: 'https://www.youtube.com/shorts/abc123XYZ_-', title: 'Quick Short' },
+  );
+  assert.equal(extractYouTubeVideoInfo('https://www.youtube.com/@somechannel'), null);
+  assert.equal(extractYouTubeVideoInfo('https://www.youtube.com/feed/subscriptions'), null);
+  assert.equal(extractYouTubeVideoInfo('https://example.com/watch?v=abc'), null);
+});
+
+test('manifest registers YouTube thumbnail hover content script and CSS', async () => {
+  const manifest = JSON.parse(await fs.readFile(path.join(extDir, 'manifest.json'), 'utf8'));
+  assert.ok(Array.isArray(manifest.content_scripts) && manifest.content_scripts.length > 0);
+  const yt = manifest.content_scripts.find((c) => (c.matches || []).some((m) => m.includes('youtube.com')));
+  assert.ok(yt, 'Expected content_scripts entry for youtube.com');
+  assert.ok(yt.js.includes('content-youtube.js'));
+  assert.ok(yt.css.includes('content-youtube.css'));
+  await fs.access(path.join(extDir, 'content-youtube.js'));
+  await fs.access(path.join(extDir, 'content-youtube.css'));
 });
