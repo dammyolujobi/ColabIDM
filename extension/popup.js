@@ -170,7 +170,7 @@ async function init() {
 }
 
 el.openDashboardBtn.addEventListener('click', () => {
-  chrome.tabs.create({ url: LOCAL_APP_URL });
+  chrome.runtime.sendMessage({ type: 'OPEN_OR_FOCUS_UI' }).catch(() => {});
 });
 
 el.interceptToggle.addEventListener('change', () => {

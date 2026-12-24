@@ -165,29 +165,55 @@ function notify(title, message) {
   });
 }
 
+let openUiPromise = null;
+
 async function openOrFocusDownloadPopup(jobId = '') {
-  try {
-    const popupWins = await chrome.windows.getAll({ populate: true, windowTypes: ['popup'] });
-    const existing = popupWins.find((w) =>
-      (w.tabs || []).some((t) => typeof t.url === 'string' && t.url.startsWith(LOCAL_APP_URL)),
-    );
-    if (existing?.id !== undefined) {
-      await chrome.windows.update(existing.id, { focused: true, state: 'normal' });
-      return;
-    }
-    const targetUrl = jobId
-      ? `${LOCAL_APP_URL}/?view=popup&job=${encodeURIComponent(jobId)}`
-      : `${LOCAL_APP_URL}/?view=popup`;
-    await chrome.windows.create({
-      url: targetUrl,
-      type: 'popup',
-      width: 560,
-      height: 420,
-      focused: true,
-    });
-  } catch {
-    // Ignore window creation errors if browser restricts popups
+  if (openUiPromise) {
+    return openUiPromise;
   }
+  openUiPromise = (async () => {
+    try {
+      const allWins = await chrome.windows.getAll({ populate: true });
+      let existingWin = null;
+      let existingTab = null;
+      for (const w of allWins) {
+        const match = (w.tabs || []).find(
+          (t) =>
+            typeof t.url === 'string' &&
+            (t.url.startsWith(LOCAL_APP_URL) || t.url.startsWith('http://localhost:8765')),
+        );
+        if (match) {
+          existingWin = w;
+          existingTab = match;
+          break;
+        }
+      }
+
+      if (existingWin?.id !== undefined) {
+        if (existingTab?.id !== undefined) {
+          await chrome.tabs.update(existingTab.id, { active: true }).catch(() => {});
+        }
+        await chrome.windows.update(existingWin.id, { focused: true, state: 'normal' }).catch(() => {});
+        return;
+      }
+
+      const targetUrl = jobId
+        ? `${LOCAL_APP_URL}/?view=popup&job=${encodeURIComponent(jobId)}`
+        : `${LOCAL_APP_URL}/?view=popup`;
+      await chrome.windows.create({
+        url: targetUrl,
+        type: 'popup',
+        width: 560,
+        height: 420,
+        focused: true,
+      });
+    } catch {
+      // Ignore window creation errors if browser restricts popups
+    }
+  })().finally(() => {
+    openUiPromise = null;
+  });
+  return openUiPromise;
 }
 
 async function sendCaptureToLocalApp({ url, filename, mode = 'colab', presetId, headers = {}, contentType = '', cookieUrl }) {
@@ -313,6 +339,11 @@ chrome.commands.onCommand.addListener(async (command) => {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'GET_TAB_MEDIA') {
     getTabMedia(msg.tabId).then((items) => sendResponse({ items }));
+    return true;
+  }
+
+  if (msg?.type === 'OPEN_OR_FOCUS_UI') {
+    openOrFocusDownloadPopup().then(() => sendResponse({ ok: true }));
     return true;
   }
 

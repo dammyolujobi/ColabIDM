@@ -208,4 +208,10 @@ test('extension manifest, background, and popup wire downloads interception and 
   assert.match(bgSrc, /chrome\.windows\.create/);
   assert.match(bgSrc, /type:\s*['"]popup['"]/);
   assert.match(bgSrc, /openOrFocusDownloadPopup/);
+  assert.match(bgSrc, /openUiPromise/);
+  assert.match(bgSrc, /OPEN_OR_FOCUS_UI/);
+  assert.doesNotMatch(bgSrc, /windowTypes:\s*\['popup'\]/);
+
+  const popupJs = await fs.readFile(path.join(extDir, 'popup.js'), 'utf8');
+  assert.match(popupJs, /OPEN_OR_FOCUS_UI/);
 });
